@@ -70,7 +70,6 @@ export function createDdz(ctx) {
   let hintIndex = -1;
   let drag = null;
   let lastKey = null;
-  let sideTimer = null;
   let seen = null;
   let lastTick = null;
   let wasDealing = null;
@@ -131,46 +130,6 @@ export function createDdz(ctx) {
     rendered = signature;
     el.list.setAttribute('aria-busy', 'false');
     el.list.innerHTML = matches.length ? matches.map(tableCard).join('') : '<p class="empty">没有符合条件的牌桌，换个筛选条件，或者自己开一桌。</p>';
-  }
-
-  async function fetchRanking() {
-    const response = await fetch('/api/ddz/leaderboard', { signal: AbortSignal.timeout(7000) });
-    if (!response.ok) throw new Error('Ranking unavailable');
-    return response.json();
-  }
-
-  function rankRows(entries) {
-    return entries.slice(0, 5).map(row => `<li class="${row.rank === 1 ? 'top' : ''}">
-      <span class="medal ${row.rank <= 3 ? `medal-${row.rank}` : ''}">${row.rank}</span>
-      <span class="avatar ${tone(row.name)}">${escapeHTML(initial(row.name))}</span>
-      <span class="rank-who"><b>${escapeHTML(row.name)}</b><small>${row.games} 局 · ${row.wins} 胜</small></span>
-      <span class="points${row.points < 0 ? ' negative' : ''}">${scoreText(row.points)}</span>
-    </li>`).join('');
-  }
-
-  async function refreshSide(listId, ownId) {
-    const list = $(listId);
-    try {
-      const ranking = await fetchRanking();
-      setHTML(list, rankRows(ranking.entries) || '<li class="rank-empty">今天还没有人上榜，下一局就是你的。</li>');
-      if (ownId) {
-        const account = ctx.state()?.me?.account;
-        setHTML($(ownId), !account ? '登录后三人真人局计入排行'
-          : ranking.you ? `你今日第 <b>${ranking.you.rank}</b> 名 · ${scoreText(ranking.you.points)} 分` : '今天还没有计分牌局');
-      }
-    } catch {
-      setHTML(list, '<li class="rank-empty">暂时无法读取排行榜。</li>');
-    }
-  }
-
-  function watchSide(active) {
-    if (active && !sideTimer) {
-      refreshSide('#ddz-side-rank-list', '#ddz-side-rank-own');
-      sideTimer = setInterval(() => { if (!document.hidden) refreshSide('#ddz-side-rank-list', '#ddz-side-rank-own'); }, 30_000);
-    } else if (!active && sideTimer) {
-      clearInterval(sideTimer);
-      sideTimer = null;
-    }
   }
 
   /* ---------- Table ---------- */
@@ -928,8 +887,6 @@ export function createDdz(ctx) {
     renderTable,
     renderClock,
     handle,
-    watchSide,
-    refreshHubRanking: () => refreshSide('#hub-rank-ddz'),
     leaveTable,
     resultDialog: el.result
   };

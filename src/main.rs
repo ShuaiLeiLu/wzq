@@ -1,10 +1,13 @@
+mod accounts;
 mod auth;
 mod ddz;
 mod game;
+mod go;
 mod history;
 mod prediction;
 mod ranking;
 mod rapfi;
+mod rewards;
 
 use std::{
     convert::Infallible,
@@ -63,15 +66,27 @@ fn player_token(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-fn account_response(token: &str, seconds: u64) -> Response {
-    let mut response = Json(json!({"ok": true})).into_response();
+fn set_account_cookie(response: &mut Response, token: &str, seconds: u64) {
     let cookie =
         format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Lax");
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).expect("valid cookie"),
     );
+}
+
+fn account_response(token: &str, seconds: u64) -> Response {
+    let mut response = Json(json!({"ok": true})).into_response();
+    set_account_cookie(&mut response, token, seconds);
     response
+}
+
+fn session_write_error(error: std::io::Error) -> ApiError {
+    eprintln!("saving local account session: {error}");
+    ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "暂时无法保存登录状态，请稍后再试。",
+    )
 }
 
 async fn request_headers(request: Request, next: Next) -> Response {
@@ -121,24 +136,6 @@ async fn leaderboard(
         .map(Json)
         .map_err(|error| {
             eprintln!("leaderboard read failed: {error}");
-            ApiError(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "暂时无法读取今日排行榜，请稍后再试。",
-            )
-        })
-}
-
-async fn ddz_leaderboard(
-    State(app): State<App>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
-    let viewer = app.store.lock().unwrap().account_id(cookie(&headers));
-    app.leaderboard
-        .ddz_standings(viewer)
-        .await
-        .map(Json)
-        .map_err(|error| {
-            eprintln!("dou dizhu leaderboard read failed: {error}");
             ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "暂时无法读取今日排行榜，请稍后再试。",
@@ -255,9 +252,13 @@ fn can_sign_in(peer: SocketAddr, headers: &HeaderMap) -> bool {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<axum::http::uri::Authority>().ok())
         .is_some_and(|host| matches!(host.host(), "localhost" | "127.0.0.1" | "[::1]"));
-    local
-        && (loopback_host
-            || headers
+    // A loopback URL published by Docker reaches the service through its bridge.
+    let local_browser = headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site == "same-origin" || site == "same-site");
+    (loopback_host && (local || local_browser))
+        || (local
+            && headers
                 .get("x-forwarded-proto")
                 .is_some_and(|proto| proto == "https"))
 }
@@ -399,7 +400,9 @@ async fn sign_in(
                 .get_mut(token)
                 .expect("validated player")
                 .challenge = None;
-            let account = store.establish_account(token, cookie, profile);
+            let account = store
+                .establish_account(Some(token), cookie, profile)
+                .map_err(session_write_error)?;
             Ok(account_response(&account, ACCOUNT_SECONDS))
         }
     }
@@ -417,10 +420,106 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response, 
         return Err(ApiError(StatusCode::CONFLICT, "正在验证，请稍候。"));
     }
     player.challenge = None;
-    if cookie.is_some_and(|value| store.revoke_account(value)) {
+    if cookie
+        .map(|value| store.revoke_account(value))
+        .transpose()
+        .map_err(session_write_error)?
+        .unwrap_or(false)
+    {
         store.publish(None);
     }
     Ok(account_response("", 0))
+}
+
+// Sub2API's custom menu navigates the iframe with a user access token.
+// Exchange it on the entry request, before any game HTML or assets are served.
+async fn page(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+    uri: axum::http::Uri,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let Some(credential) = query.get("token") else {
+        return asset(
+            "text/html; charset=utf-8",
+            include_bytes!("../public/index.html"),
+        );
+    };
+    // Preserve game invitations, never arbitrary redirects or issuer parameters.
+    let mut params = Vec::new();
+    if let Some(room) = query
+        .get("room")
+        .filter(|s| s.len() == 4 && s.bytes().all(|c| c.is_ascii_digit()))
+    {
+        params.push(format!("room={room}"));
+        if query.get("view").is_some_and(|view| view == "watch") {
+            params.push("view=watch".into());
+        }
+    }
+    let previous = cookie(&headers);
+    let trusted_entry = method == axum::http::Method::GET
+        && headers
+            .get("sec-fetch-mode")
+            .is_some_and(|v| v == "navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|v| v == "iframe" || v == "document")
+        && can_sign_in(peer, &headers)
+        && headers
+            .get(header::REFERER)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|r| app.auth.is_issuer_page(r));
+    let mut new_cookie = None;
+    if trusted_entry && !credential.is_empty() && credential.len() <= 8192 {
+        match app.auth.verified_profile(credential).await {
+            Ok(profile) => {
+                let mut store = app.store.lock().unwrap();
+                if store.account_profile(previous).map(|p| (p.id, p.admin))
+                    != Some((profile.id, profile.admin))
+                {
+                    match store.establish_account(None, previous, profile) {
+                        Ok(token) => new_cookie = Some((token, ACCOUNT_SECONDS)),
+                        Err(error) => {
+                            session_write_error(error);
+                            params.push("signin=unavailable".into());
+                        }
+                    }
+                }
+            }
+            Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+                if let Some(cookie) = previous {
+                    let mut store = app.store.lock().unwrap();
+                    match store.revoke_account(cookie) {
+                        Ok(true) => store.publish(None),
+                        Ok(false) => (),
+                        Err(error) => {
+                            session_write_error(error);
+                        }
+                    }
+                    new_cookie = Some((String::new(), 0));
+                }
+                params.push("signin=expired".into());
+            }
+            Err(_) => params.push("signin=unavailable".into()),
+        }
+    } else if app.store.lock().unwrap().account_id(previous).is_none() {
+        params.push("signin=issuer".into());
+    }
+    let mut path = uri.path().to_owned();
+    if !params.is_empty() {
+        path.push('?');
+        path.push_str(&params.join("&"));
+    }
+    let mut response = axum::response::Redirect::to(&path).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some((token, ttl)) = new_cookie {
+        set_account_cookie(&mut response, &token, ttl);
+    }
+    response
 }
 
 fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
@@ -436,15 +535,14 @@ fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    go::check_engine()?;
     let address = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = std::env::var("PORT")
         .unwrap_or_else(|_| "3000".into())
         .parse::<u16>()?;
-    let (ranked_results, mut results) = tokio::sync::mpsc::unbounded_channel();
-    let (ddz_results, mut ddz_finished) = tokio::sync::mpsc::unbounded_channel();
-    let mut store = Store::new(ranked_results);
-    store.attach_ddz_results(ddz_results);
+    let mut store = Store::new();
     let archive = history::Archive::open()?;
+    store.accounts = accounts::Accounts::open(archive.sessions_dir())?;
     store.archive = Some(archive.clone());
     let app = App {
         store: Arc::new(Mutex::new(store)),
@@ -467,25 +565,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut refresh = tokio::time::interval(Duration::from_secs(15));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut unavailable = false;
-        let mut ddz_unavailable = false;
         loop {
             refresh.tick().await;
-            match champion_app.leaderboard.ddz_yesterday_champion().await {
-                Ok(champion) => {
-                    champion_app
-                        .store
-                        .lock()
-                        .unwrap()
-                        .set_ddz_champion(champion);
-                    ddz_unavailable = false;
-                }
-                Err(error) => {
-                    if !ddz_unavailable {
-                        eprintln!("yesterday's dou dizhu champion is unavailable: {error}");
-                    }
-                    ddz_unavailable = true;
-                }
-            }
             match champion_app.leaderboard.yesterday_champion().await {
                 Ok(champion) => {
                     champion_app.store.lock().unwrap().set_champion(champion);
@@ -500,35 +581,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let ranking_writer = app.leaderboard.clone();
-    tokio::spawn(async move {
-        while let Some(result) = results.recv().await {
-            loop {
-                match ranking_writer.record(&result).await {
-                    Ok(()) => break,
-                    Err(error) => {
-                        eprintln!("leaderboard write failed: {error}");
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    }
-                }
-            }
-        }
-    });
-    let ddz_writer = app.leaderboard.clone();
-    tokio::spawn(async move {
-        while let Some(result) = ddz_finished.recv().await {
-            // Give up after a minute so a missing migration cannot pile up results.
-            for attempt in 1..=12 {
-                match ddz_writer.record_ddz(&result).await {
-                    Ok(()) => break,
-                    Err(error) => {
-                        eprintln!("dou dizhu leaderboard write failed ({attempt}/12): {error}");
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    }
-                }
-            }
-        }
-    });
     let store = app.store.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -538,15 +590,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             store.lock().unwrap().tick();
         }
     });
-    let page = || async {
-        asset(
-            "text/html; charset=utf-8",
-            include_bytes!("../public/index.html"),
-        )
-    };
     let routes = Router::new()
         .route("/", get(page))
         .route("/wzq", get(page))
+        .route("/go", get(page))
+        .route("/rewards", get(page))
+        .route("/admin", get(page))
+        .route(
+            "/rewards.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../public/rewards.js"),
+                )
+            }),
+        )
+        .route("/api/rewards", get(rewards::catalog))
+        .route("/api/rewards/orders", get(rewards::orders))
+        .route("/api/rewards/redeem", post(rewards::redeem))
+        .route(
+            "/api/admin/prizes",
+            get(rewards::admin_catalog).post(rewards::save),
+        )
+        .route("/api/admin/orders", get(rewards::admin_orders))
+        .route("/api/admin/fulfill", post(rewards::fulfill))
+        .route(
+            "/licenses/gamenest",
+            get(|| async {
+                asset(
+                    "text/plain; charset=utf-8",
+                    concat!(
+                        "GameNest · games/go9.js · 2088a9d635b9111f6b33c3d2ccd59935230b9aea\n",
+                        "https://github.com/absswds/GameNest\n\n",
+                        include_str!("go/gamenest/LICENSE"),
+                        "\n",
+                        include_str!("go/gamenest/NOTICE"),
+                        "\n",
+                        include_str!("go/RUNTIME-LICENSES")
+                    )
+                    .as_bytes(),
+                )
+            }),
+        )
         .route("/ddz", get(page))
         .route(
             "/ddz-fx.js",
@@ -554,6 +639,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 asset(
                     "text/javascript; charset=utf-8",
                     include_bytes!("../public/ddz-fx.js"),
+                )
+            }),
+        )
+        .route(
+            "/go.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../public/go.js"),
                 )
             }),
         )
@@ -608,7 +702,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .route("/api/leaderboard", get(leaderboard))
-        .route("/api/ddz/leaderboard", get(ddz_leaderboard))
+        .route("/api/ddz/leaderboard", get(leaderboard))
         .route("/api/events", get(events))
         .route("/api/action", post(action))
         .route("/api/auth/login", post(login))

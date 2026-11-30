@@ -1,3 +1,5 @@
+import { goCoordinate } from './go.js';
+
 const dialog = document.querySelector('#history-dialog');
 const form = document.querySelector('#history-filter');
 const content = document.querySelector('#history-content');
@@ -10,7 +12,7 @@ const back = document.querySelector('#history-back');
 const prev = document.querySelector('#history-prev');
 const next = document.querySelector('#history-next');
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-const gameName = game => game === 'ddz' ? '斗地主' : '五子棋';
+const gameName = game => ({ ddz: '斗地主', go: '围棋', gomoku: '五子棋' })[game];
 const stateNames = { active: '进行中', interrupted: '已中止', finished: '已结束', legacy: '旧版计分记录' };
 const ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
 const cardName = card => card >= 52 ? ['小王','大王'][card - 52] : '♠♥♣♦'[card % 4] + ranks[Math.floor(card / 4)];
@@ -52,13 +54,15 @@ function matchResult(match) {
 function eventText(event, match) {
   const d = event.detail || {};
   const player = event.seat == null ? '' : match.players[event.seat];
-  const color = player && match.game === 'gomoku' ? ['黑棋','白棋'][event.seat] : '';
+  const color = player && match.game !== 'ddz' ? ['黑棋','白棋'][event.seat] : '';
   const parts = [color, player, event.action];
   if (d.message) parts.push(d.message);
-  if (Number.isInteger(d.index)) parts.push(square(d.index));
+  if (Number.isInteger(d.index)) parts.push(match.game === 'go' ? goCoordinate(d.index) : square(d.index));
+  if (d.captured?.length) parts.push('提子 ' + d.captured.map(goCoordinate).join('、'));
+  if (d.score) parts.push(`黑 ${d.score[0]} 点，白 ${d.score[1]} 点（含贴点）`);
   if (d.cards) parts.push(d.cards.map(cardName).join(' '));
   if (Number.isInteger(d.left)) parts.push('剩 ' + d.left + ' 张');
-  if (d.reason) parts.push(({ line:'五子连线', timeout:'落子超时', left:'棋手离开', draw:'棋盘已满' })[d.reason]);
+  if (d.reason) parts.push(({ score:'数子', resign:'认输', line:'五子连线', timeout:'落子超时', left:'棋手离开', draw:'棋盘已满' })[d.reason]);
   if (d.line?.length) parts.push(d.line.map(square).join('、'));
   if (Number.isInteger(d.winnerSeat)) parts.push(match.players[d.winnerSeat] + ' 先出完手牌');
   if (d.multiplier) parts.push(d.multiplier + ' 倍');
@@ -133,7 +137,7 @@ function search() {
 export function openHistory(game, room, name) {
   form.reset();
   form.elements.room.value = room || '';
-  form.elements.game.value = ['ddz','gomoku'].includes(game) ? game : '';
+  form.elements.game.value = ['ddz','gomoku','go'].includes(game) ? game : '';
   dialog.dataset.room = room;
   dialog.dataset.game = game;
   document.querySelector('#history-context').textContent = [gameName(game), name, '#' + room].filter(Boolean).join(' · ');

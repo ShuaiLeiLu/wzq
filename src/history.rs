@@ -14,7 +14,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, auth::ApiError, game::random_token, ranking::Leaderboard};
+use crate::{
+    App,
+    auth::ApiError,
+    game::random_token,
+    ranking::{Leaderboard, RankedPlayer},
+};
 
 fn timestamp() -> u64 {
     SystemTime::now()
@@ -36,6 +41,10 @@ impl Archive {
             std::env::var_os("WZQ_HISTORY_DIR").unwrap_or_else(|| "data/history-outbox".into()),
         );
         Self::open_in(dir)
+    }
+
+    pub fn sessions_dir(&self) -> PathBuf {
+        self.dir.join("sessions")
     }
 
     fn open_in(dir: PathBuf) -> io::Result<Self> {
@@ -98,7 +107,7 @@ impl Archive {
                     return Ok(false);
                 }
                 let events: Vec<_> = batch.iter().map(|(_, e)| e).collect();
-                db.rpc("/rpc/save_game_events", json!({"p_events": events}))
+                db.rpc("/rpc/save_scored_events", json!({"p_events": events}))
                     .await?;
                 for (path, _) in batch {
                     fs::remove_file(path).map_err(|e| e.to_string())?;
@@ -125,7 +134,10 @@ impl Archive {
 }
 
 #[derive(Default)]
-pub struct Journal(Option<GameLog>);
+pub struct Journal {
+    log: Option<GameLog>,
+    pub(crate) ranked_players: Vec<Option<RankedPlayer>>,
+}
 
 struct GameLog {
     archive: Archive,
@@ -143,12 +155,18 @@ impl Journal {
         names: Vec<String>,
         mode: &str,
     ) -> Self {
-        let mut journal = Self(archive.map(|a| GameLog {
+        let mut journal = Self { log: archive.map(|a| GameLog {
             archive: a.clone(), id: id.into(), seq: 0,
             meta: json!({"id":id,"game":game,"room":room,"players":names,"mode":mode,"start":timestamp(),"instance":a.instance}),
-        }));
+        }), ranked_players: Vec::new() };
         journal.event(None, "开局", Value::Null);
         journal
+    }
+
+    pub fn rank<const N: usize>(&mut self, players: [Option<RankedPlayer>; N]) {
+        if players.iter().any(Option::is_some) {
+            self.ranked_players = Vec::from(players);
+        }
     }
 
     pub fn event(&mut self, seat: Option<usize>, action: &str, detail: Value) {
@@ -157,7 +175,7 @@ impl Journal {
 
     pub fn finish(&mut self, result: &str, detail: Value) {
         self.append(None, result, detail, Some("finished"));
-        self.0 = None;
+        self.log = None;
     }
 
     pub fn abandon(&mut self) {
@@ -167,14 +185,17 @@ impl Journal {
             Value::Null,
             Some("interrupted"),
         );
-        self.0 = None;
+        self.log = None;
     }
 
     fn append(&mut self, seat: Option<usize>, action: &str, detail: Value, status: Option<&str>) {
-        let Some(log) = &mut self.0 else {
+        let Some(log) = &mut self.log else {
             return;
         };
-        let event = json!({"match":log.meta,"seq":log.seq,"at":timestamp(),"seat":seat,"action":action,"detail":detail,"status":status});
+        let mut event = json!({"match":log.meta,"seq":log.seq,"at":timestamp(),"seat":seat,"action":action,"detail":detail,"status":status});
+        if status == Some("finished") && !self.ranked_players.is_empty() {
+            event["rankedPlayers"] = json!(self.ranked_players);
+        }
         let name = format!("{}-{:06}.json", log.id, log.seq);
         log.seq += 1;
         if let Err(error) = log.archive.save(&name, &event) {
@@ -251,7 +272,7 @@ pub(crate) async fn list(
     if filter
         .game
         .as_deref()
-        .is_some_and(|g| !matches!(g, "gomoku" | "ddz"))
+        .is_some_and(|g| !matches!(g, "gomoku" | "go" | "ddz"))
         || filter
             .room
             .as_deref()

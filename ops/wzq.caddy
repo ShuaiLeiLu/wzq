@@ -1,4 +1,6 @@
 wzq.zhisuanapi.cn {
+	@credentials query token=*
+	log_skip @credentials
 	log_skip /api/events
 	reverse_proxy 127.0.0.1:3041
 }

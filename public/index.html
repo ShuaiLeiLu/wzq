@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#F6F1E7">
-  <meta name="description" content="弈间在线五子棋与斗地主。和好友实时对弈、组局斗地主，也可以观战、发弹幕，冲击每日排行。">
-  <title>弈间 · 五子棋 · 斗地主</title>
+  <meta name="description" content="弈间在线五子棋、围棋与斗地主。和好友实时对弈、组局斗地主，也可以观战、发弹幕，冲击每日排行。">
+  <title>弈间 · 五子棋 · 围棋 · 斗地主</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -49,13 +49,15 @@
     <div class="wrap topbar-inner">
       <button class="brand" type="button" data-action="game" data-game="hub" aria-label="弈间游戏大厅">
         <span class="seal" aria-hidden="true">弈</span>
-        <span class="brand-text"><b>弈间</b><small>五子棋 · 斗地主</small></span>
+        <span class="brand-text"><b>弈间</b><small>五子棋 · 围棋 · 斗地主</small></span>
       </button>
       <nav class="nav" aria-label="主导航">
         <button class="nav-link" id="nav-hub" type="button" data-action="game" data-game="hub" aria-current="page"><svg class="icon"><use href="#i-door"/></svg><span>大厅</span></button>
         <button class="nav-link" id="nav-lobby" type="button" data-action="game" data-game="gomoku"><svg class="icon"><use href="#i-grid"/></svg><span>五子棋</span></button>
+        <button class="nav-link" id="nav-go" type="button" data-action="game" data-game="go"><svg class="icon"><use href="#i-grid"/></svg><span>围棋</span></button>
         <button class="nav-link" id="nav-ddz" type="button" data-action="game" data-game="ddz"><svg class="icon"><use href="#i-cards"/></svg><span>斗地主</span></button>
         <button class="nav-link" type="button" data-action="ranking" aria-haspopup="dialog"><svg class="icon"><use href="#i-trophy"/></svg><span>今日排行</span></button>
+        <button class="nav-link" id="nav-rewards" type="button" data-action="game" data-game="rewards">积分兑换</button>
         <button class="nav-link" type="button" data-action="rules" aria-haspopup="dialog"><svg class="icon"><use href="#i-book"/></svg><span>游戏规则</span></button>
       </nav>
       <div class="topbar-end">
@@ -78,12 +80,12 @@
     <div id="hub" class="wrap hub" hidden>
       <section class="hero hub-hero" aria-labelledby="hub-title">
         <div class="hero-copy">
-          <span class="eyebrow"><i></i>五子棋 · 斗地主 · 好友约局</span>
+          <span class="eyebrow"><i></i>五子棋 · 围棋 · 斗地主 · 好友约局</span>
           <h1 id="hub-title">弈间<br><em>棋牌游戏大厅</em></h1>
-          <p class="hero-lead">一边是黑白纵横的五子棋，一边是三人成局的斗地主。挑一款游戏坐下来，邀好友同玩，或者先去观战凑个热闹。</p>
+          <p class="hero-lead">两人连五子、下围棋，三人组桌斗地主。选一款游戏开局，或输入好友的房号入座。</p>
           <form id="hub-code-form" class="code-form" novalidate>
             <label for="hub-join-code">凭房号进入</label>
-            <input id="hub-join-code" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="五子棋、斗地主房号均可" autocomplete="off" aria-describedby="hub-join-error" required>
+            <input id="hub-join-code" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="输入四位房间号" autocomplete="off" aria-describedby="hub-join-error" required>
             <button class="btn btn-ink" type="submit" data-network disabled>进入</button>
           </form>
           <p id="hub-join-error" class="field-error" role="alert" hidden></p>
@@ -108,8 +110,19 @@
             <div class="game-title"><h2>五子棋</h2><span class="chip live" id="hub-gomoku-chip"><i></i><span>—</span></span></div>
             <p>先连五子者胜，每手 30 秒。支持让子、悔棋和好友观战。</p>
             <div class="game-actions">
-              <button class="btn btn-gold" type="button" data-action="game" data-game="gomoku">进入五子棋大厅<svg class="icon"><use href="#i-next"/></svg></button>
+              <button class="btn btn-gold" type="button" data-action="game" data-game="gomoku" aria-label="进入大厅（五子棋）">进入大厅<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
               <button class="btn btn-line" type="button" data-action="quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
+            </div>
+          </div>
+        </article>
+        <article class="game-card game-go">
+          <div class="game-art" aria-hidden="true"><div class="wood go-art-board"><div class="wood-lines"></div></div></div>
+          <div class="game-main">
+            <div class="game-title"><h2>围棋</h2><span class="chip live" id="hub-go-chip"><i></i><span>—</span></span></div>
+            <p>十九路上围地、提子。黑棋先行，双方停一手后共同数子。</p>
+            <div class="game-actions">
+              <button class="btn btn-gold" type="button" data-action="game" data-game="go" aria-label="进入大厅（围棋）">进入大厅<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+              <button class="btn btn-line" type="button" data-action="go-quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
             </div>
           </div>
         </article>
@@ -123,32 +136,28 @@
             <div class="game-title"><h2>斗地主</h2><span class="chip live" id="hub-ddz-chip"><i></i><span>—</span></span></div>
             <p>三人一桌，叫地主、抢地主、加倍，炸弹王炸翻倍。人不够时机器人补位。</p>
             <div class="game-actions">
-              <button class="btn btn-gold" type="button" data-action="game" data-game="ddz">进入斗地主大厅<svg class="icon"><use href="#i-next"/></svg></button>
+              <button class="btn btn-gold" type="button" data-action="game" data-game="ddz" aria-label="进入大厅（斗地主）">进入大厅<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
               <button class="btn btn-line" type="button" data-action="ddz-quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
-              <button class="btn btn-line" type="button" data-action="ddz-practice" data-network disabled><svg class="icon"><use href="#i-bot"/></svg>人机练习</button>
+              <button class="text-link game-practice" type="button" data-action="ddz-practice" data-network disabled>人机练习</button>
             </div>
           </div>
         </article>
       </section>
 
       <section class="hub-ranks" aria-label="今日排行">
-        <section class="card rank-card" aria-labelledby="hub-rank-gomoku-title">
+        <section class="card rank-card" aria-labelledby="hub-rank-title">
           <div class="rank-card-head">
             <svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg>
-            <h2 id="hub-rank-gomoku-title">五子棋 · 今日排行</h2>
-            <span>胜 +1 · 负 −1</span>
+            <h2 id="hub-rank-title">今日总榜</h2>
+            <span>三款游戏合计</span>
           </div>
-          <ol class="rank-list" id="hub-rank-gomoku"><li class="rank-empty">正在读取排行榜…</li></ol>
-          <div class="rank-card-foot"><span>登录后对局计入排行</span><button class="text-link" type="button" data-action="ranking" data-game="gomoku">完整榜单<svg class="icon"><use href="#i-next"/></svg></button></div>
+          <ol class="rank-list" id="hub-rank"><li class="rank-empty">正在读取排行榜…</li></ol>
+          <div class="rank-card-foot"><span>登录后对局计入排行</span><button class="text-link" type="button" data-action="ranking">完整榜单<svg class="icon"><use href="#i-next"/></svg></button></div>
         </section>
-        <section class="card rank-card" aria-labelledby="hub-rank-ddz-title">
-          <div class="rank-card-head">
-            <svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg>
-            <h2 id="hub-rank-ddz-title">斗地主 · 今日积分</h2>
-            <span>底分 × 倍数</span>
-          </div>
-          <ol class="rank-list" id="hub-rank-ddz"><li class="rank-empty">正在读取排行榜…</li></ol>
-          <div class="rank-card-foot"><span>三人真人局计入排行</span><button class="text-link" type="button" data-action="ranking" data-game="ddz">完整榜单<svg class="icon"><use href="#i-next"/></svg></button></div>
+        <section class="card exchange-intro" aria-labelledby="hub-exchange-title">
+          <h2 id="hub-exchange-title">积分兑换</h2>
+          <p>五子棋、围棋和斗地主共用积分。余额永久保留，可兑换上架奖品。</p>
+          <button class="btn btn-gold" type="button" data-action="game" data-game="rewards">查看奖品 <span aria-hidden="true">›</span></button>
         </section>
       </section>
     </div>
@@ -157,8 +166,9 @@
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
           <span class="eyebrow"><i></i>实时对弈 · 好友邀约 · 观战弹幕</span>
-          <h1 id="hero-title">黑白之间<br><em>自有乾坤</em></h1>
-          <p class="hero-lead">进入棋室，双方准备后开局。每手 30 秒，先连五子者胜。邀请好友对弈，也可以入场观战。</p>
+          <h1 id="hero-title"><span data-board-game="gomoku">黑白之间<br><em>自有乾坤</em></span><span data-board-game="go" hidden>围棋<em>棋室</em></span></h1>
+          <p class="hero-lead" data-board-game="go" hidden>十九路棋盘，黑棋先行。邀请一位棋友入座，从布局到收官，最后一起数子定胜负。</p>
+          <p class="hero-lead" data-board-game="gomoku">进入棋室，双方准备后开局。每手 30 秒，先连五子者胜。邀请好友对弈，也可以入场观战。</p>
           <div class="hero-actions">
             <button class="btn btn-gold btn-xl" type="button" data-action="quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
             <button class="btn btn-line btn-xl" type="button" data-action="create" data-network disabled><svg class="icon"><use href="#i-plus"/></svg>创建房间</button>
@@ -172,12 +182,13 @@
           <dl class="hero-stats">
             <div><dt>位棋手在线</dt><dd id="stat-online">—</dd></div>
             <div><dt>局正在对弈</dt><dd id="stat-playing">—</dd></div>
-            <div><dt>每日排行重置</dt><dd>00:00</dd></div>
+            <div data-board-game="gomoku"><dt>每日排行重置</dt><dd>00:00</dd></div>
+            <div data-board-game="go" hidden><dt>白方加点</dt><dd>7.5</dd></div>
           </dl>
         </div>
         <div class="hero-art" aria-hidden="true">
           <div class="hero-stage">
-            <div class="hero-frame"><div class="wood hero-board" id="hero-board"><div class="wood-lines"></div></div></div>
+            <div class="hero-frame"><div class="wood hero-board" id="hero-board" data-board-game="gomoku"><div class="wood-lines"></div></div><div class="wood go-art-board" data-board-game="go" hidden><div class="wood-lines"></div></div></div>
           </div>
           <div class="hero-chip" id="hero-chip"><span class="stone stone-b"></span><span><b id="hero-chip-title">棋桌已备好</b><small id="hero-chip-note">邀一位棋友，来一局</small></span></div>
         </div>
@@ -209,8 +220,8 @@
           <section class="card rank-card" aria-labelledby="side-rank-title">
             <div class="rank-card-head">
               <svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg>
-              <h2 id="side-rank-title">今日排行</h2>
-              <span>胜 +1 · 负 −1</span>
+              <h2 id="side-rank-title">今日总榜</h2>
+              <span>三款游戏合计</span>
             </div>
             <ol class="rank-list" id="side-rank-list"><li class="rank-empty">正在读取排行榜…</li></ol>
             <div class="rank-card-foot">
@@ -224,7 +235,7 @@
             <ol>
               <li><span class="guide-no" aria-hidden="true">壹</span><span><b>入座</b>选一间棋室，或把邀请链接发给好友</span></li>
               <li><span class="guide-no" aria-hidden="true">贰</span><span><b>准备</b>双方点击「准备」，系统抽签分黑白</span></li>
-              <li><span class="guide-no" aria-hidden="true">叁</span><span><b>落子</b>黑棋先行，每手 30 秒，先连五子者胜</span></li>
+              <li><span class="guide-no" aria-hidden="true">叁</span><span data-board-game="gomoku"><b>落子</b>黑棋先行，每手 30 秒，先连五子者胜</span><span data-board-game="go" hidden><b>对弈</b>轮流落子，双方连续停一手后数子</span></li>
             </ol>
             <button class="text-link" type="button" data-action="rules">完整游戏规则<svg class="icon"><use href="#i-next"/></svg></button>
           </section>
@@ -294,12 +305,12 @@
           <section class="card rank-card" aria-labelledby="ddz-side-rank-title">
             <div class="rank-card-head">
               <svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg>
-              <h2 id="ddz-side-rank-title">今日积分</h2>
-              <span>底分 × 倍数</span>
+              <h2 id="ddz-side-rank-title">今日总榜</h2>
+              <span>三款游戏合计</span>
             </div>
             <ol class="rank-list" id="ddz-side-rank-list"><li class="rank-empty">正在读取排行榜…</li></ol>
             <div class="rank-card-foot">
-              <span id="ddz-side-rank-own">登录后三人真人局计入排行</span>
+              <span id="ddz-side-rank-own">登录后对局计入排行</span>
               <button class="text-link" type="button" data-action="ranking">完整榜单<svg class="icon"><use href="#i-next"/></svg></button>
             </div>
           </section>
@@ -368,6 +379,12 @@
                   <button type="button" data-action="handicap" data-level="2" data-network aria-pressed="false">二子</button>
                   <button type="button" data-action="handicap" data-level="3" data-network aria-pressed="false">三子</button>
                 </div>
+              </div>
+              <div id="go-actions" hidden>
+                <button class="btn btn-gold-flat btn-block" type="button" data-action="go-pass">停一手</button>
+                <button class="btn btn-gold btn-block" type="button" data-action="go-confirm">确认数子</button>
+                <button class="btn btn-line btn-block" type="button" data-action="go-resume">继续对弈</button>
+                <button class="btn btn-line btn-block" type="button" data-action="go-resign">认输</button>
               </div>
               <button class="btn btn-line btn-block" id="undo" type="button" data-action="undo" hidden><svg class="icon"><use href="#i-undo"/></svg><span>悔棋</span><small class="undo-left" id="undo-left"></small></button>
               <button class="btn btn-gold btn-block" id="ready" type="button" data-action="ready" data-network><svg class="icon"><use href="#i-check"/></svg><span>准备</span></button>
@@ -500,11 +517,34 @@
         </aside>
       </div>
     </section>
+
+    <section class="wrap reward-page" id="reward-page" hidden aria-labelledby="reward-title">
+      <div class="reward-heading">
+        <div><h1 id="reward-title">积分兑换</h1><p id="reward-subtitle">三款游戏共用积分，余额永久保留。</p></div>
+        <div id="reward-balance" class="wallet" hidden>可用积分 <strong></strong></div>
+      </div>
+      <div class="reward-toolbar">
+        <button type="button" class="text-link" id="reward-refresh">刷新</button>
+        <button type="button" class="text-link" id="reward-manage" data-action="game" data-game="admin" hidden>奖品管理</button>
+      </div>
+      <p class="reward-notice" id="reward-message" role="status"></p>
+      <button class="btn btn-gold" type="button" id="reward-login" data-action="sign-in" hidden>登录智算账号</button>
+      <section class="card reward-section" id="prize-section" hidden aria-labelledby="prizes-title">
+        <header><h2 id="prizes-title">可兑换奖品</h2><button class="btn btn-gold" id="prize-new" type="button" hidden>新增奖品</button></header>
+        <ul id="prize-list" class="reward-list"></ul>
+      </section>
+      <section class="card reward-section" id="order-section" hidden aria-labelledby="orders-title">
+        <header><h2 id="orders-title">我的兑换记录</h2></header>
+        <ul id="order-list" class="reward-list"></ul>
+        <button class="text-link" id="order-more" type="button" hidden>查看更多记录</button>
+      </section>
+    </section>
   </main>
 
   <footer class="footer">
     <div class="wrap footer-inner">
-      <span class="footer-brand">弈间 · 五子棋 · 斗地主</span>
+      <button class="text-link" type="button" data-action="game" data-game="admin">管理后台</button>
+      <span class="footer-brand">弈间 · 五子棋 · 围棋 · 斗地主</span>
       <button class="text-link" type="button" data-action="rules">游戏规则</button>
       <button class="text-link" type="button" data-action="ranking">今日排行</button>
     </div>
@@ -539,6 +579,7 @@
       </div>
       <form id="auth-form" class="modal-form" method="post">
         <div id="auth-credentials" class="fields">
+          <a id="issuer-entry" class="text-link" href="https://zhisuanapi.cn/custom/4037b0897bf6a4e8" hidden>使用智算主站已登录的账号</a>
           <div class="field"><label for="auth-email">邮箱</label><input id="auth-email" name="email" type="email" autocomplete="username" placeholder="name@example.com" required></div>
           <div class="field"><label for="auth-password">密码</label><input id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="输入密码" required></div>
         </div>
@@ -569,7 +610,7 @@
         <button id="history-refresh" class="history-tool" type="button"><svg class="icon"><use href="#i-undo"/></svg>刷新</button>
       </div>
       <form id="history-filter" class="history-filter" hidden>
-        <label>游戏<select name="game"><option value="">全部游戏</option><option value="gomoku">五子棋</option><option value="ddz">斗地主</option></select></label>
+        <label>游戏<select name="game"><option value="">全部游戏</option><option value="gomoku">五子棋</option><option value="go">围棋</option><option value="ddz">斗地主</option></select></label>
         <label>房号<input name="room" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="全部房间"></label>
         <label>日期（北京时间）<input type="date" name="day"></label>
         <button class="btn btn-ink" type="submit">查询</button>
@@ -586,16 +627,34 @@
     </div>
   </dialog>
 
+  <dialog id="prize-editor" class="modal" aria-labelledby="editor-title">
+    <form id="prize-form" class="modal-body">
+      <div class="modal-head"><h2 id="editor-title">新增奖品</h2><button class="icon-btn" type="button" data-dismiss aria-label="关闭">×</button></div>
+      <div class="field"><label for="prize-category">奖品类型</label><input id="prize-category" list="prize-types" maxlength="40" placeholder="例如：兑换券、棋谱手册" required><datalist id="prize-types"></datalist></div>
+      <div class="reward-fields">
+        <div class="field"><label for="prize-cost">每件所需积分</label><input id="prize-cost" type="number" min="1" max="2147483647" step="1" required></div>
+        <div class="field"><label for="prize-stock">剩余库存（件）</label><input id="prize-stock" type="number" min="0" max="2147483647" step="1" placeholder="不限"></div>
+      </div>
+      <div class="field"><label for="prize-name">奖品名称（选填）</label><input id="prize-name" maxlength="80" placeholder="默认使用奖品类型"></div>
+      <div class="field"><label for="prize-desc">奖品说明（选填）</label><textarea id="prize-desc" rows="3" maxlength="500"></textarea></div>
+      <label><input id="prize-active" type="checkbox"> 上架供用户兑换</label>
+      <p class="field-error" id="prize-error" role="alert" hidden></p>
+      <div class="modal-actions"><button class="btn btn-line" type="button" data-dismiss>取消</button><button class="btn btn-gold" type="submit">保存奖品</button></div>
+    </form>
+  </dialog>
+  <dialog id="redeem-dialog" class="modal" aria-labelledby="redeem-title">
+    <form id="redeem-form" class="modal-body">
+      <h2 id="redeem-title">确认兑换</h2><p id="redeem-copy"></p>
+      <p class="field-error" id="redeem-error" role="alert" hidden></p>
+      <div class="modal-actions"><button class="btn btn-line" type="button" data-dismiss>取消</button><button class="btn btn-gold" type="submit">确认兑换</button></div>
+    </form>
+  </dialog>
   <dialog id="ranking-dialog" class="modal modal-rank" aria-labelledby="ranking-title">
     <div class="modal-body">
       <div class="rank-hero">
         <div class="modal-head">
-          <h2 id="ranking-title" tabindex="-1">今日排行榜</h2>
-          <span class="rank-reset" id="rank-reset">北京时间 00:00 重置 · 胜 +1 负 −1 和 0</span>
-          <div class="segmented segmented-sm rank-switch" role="group" aria-label="选择游戏">
-            <button type="button" data-action="rank-game" data-game="gomoku" aria-pressed="true">五子棋</button>
-            <button type="button" data-action="rank-game" data-game="ddz" aria-pressed="false">斗地主</button>
-          </div>
+          <h2 id="ranking-title" tabindex="-1">今日总榜</h2>
+          <span class="rank-reset" id="rank-reset">三款游戏合计 · 北京时间 00:00 更新日榜</span>
           <button class="icon-btn" type="button" data-action="close-ranking" aria-label="关闭排行榜"><svg class="icon"><use href="#i-close"/></svg></button>
         </div>
         <div class="podium" id="podium" hidden></div>
@@ -603,8 +662,8 @@
       <p id="ranking-status" class="rank-status" role="status">正在读取排行榜…</p>
       <button class="btn btn-line rank-retry" id="ranking-retry" type="button" hidden>重试</button>
       <div class="rank-table" id="ranking-table" hidden>
-        <table aria-label="今日棋手积分">
-          <thead><tr id="ranking-head"><th scope="col">排名</th><th scope="col">棋手</th><th scope="col">胜</th><th scope="col">负</th><th scope="col">积分</th></tr></thead>
+        <table aria-label="今日对局积分">
+          <thead><tr id="ranking-head"><th scope="col">排名</th><th scope="col">玩家</th><th scope="col">胜</th><th scope="col">负</th><th scope="col">积分</th></tr></thead>
           <tbody id="ranking-rows"></tbody>
         </table>
       </div>

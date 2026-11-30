@@ -1,3 +1,4 @@
+use crate::accounts::{Accounts, cookie_key};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     time::Instant,
@@ -6,13 +7,14 @@ use std::{
 use rand::{Rng, RngCore, rngs::OsRng};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc::UnboundedSender, watch};
+use tokio::sync::watch;
 
 use crate::{
     ddz::room::DdzRoom,
+    go,
     history::{Archive, Journal},
     prediction::{Forecast, Position},
-    ranking::{ChampionBroadcast, DdzResult, RankedMatch, RankedPlayer, RankedResult},
+    ranking::{ChampionBroadcast, RankedPlayer},
 };
 
 pub(crate) const SIZE: usize = 15;
@@ -27,11 +29,13 @@ const HANDICAP_LABELS: [&str; 4] = ["不让", "让先", "让二子", "让三子"
 pub const ACCOUNT_SECONDS: u64 = 12 * 60 * 60;
 type Failure = &'static str;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, serde::Deserialize, Serialize)]
 pub struct Profile {
     pub id: u64,
     pub username: String,
     pub avatar: String,
+    #[serde(default)]
+    pub admin: bool,
 }
 
 pub struct Challenge {
@@ -51,11 +55,6 @@ pub struct Player {
     account: Option<String>,
     pub signing_in: bool,
     pub challenge: Option<Challenge>,
-}
-
-struct Account {
-    profile: Profile,
-    expires: u64,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -94,16 +93,10 @@ struct Match {
     journal: Journal,
     #[serde(skip)]
     undo_refused: Option<usize>,
-    #[serde(skip)]
-    ranked: Option<(RankedMatch, UnboundedSender<RankedResult>)>,
 }
 
 impl Match {
-    fn new(
-        now: u64,
-        ranked: Option<(RankedMatch, UnboundedSender<RankedResult>)>,
-        handicap: u8,
-    ) -> Self {
+    fn new(now: u64, handicap: u8) -> Self {
         let stones = HANDICAP_STONES[usize::from(handicap)];
         let mut board = vec![0; SIZE * SIZE];
         for &index in stones {
@@ -129,7 +122,6 @@ impl Match {
             history: Vec::new(),
             journal: Journal::default(),
             undo_refused: None,
-            ranked,
         }
     }
 
@@ -153,11 +145,6 @@ impl Match {
         self.reason = Some(reason);
         self.turn_deadline = None;
         self.turn_remaining = None;
-        if let Some((game, results)) = self.ranked.take() {
-            if results.send(game.finish(winner)).is_err() {
-                eprintln!("leaderboard result writer stopped");
-            }
-        }
     }
 
     fn expire(&mut self, now: u64) -> bool {
@@ -359,6 +346,22 @@ struct Handicap {
     level: u8,
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Board {
+    Gomoku(Option<Match>),
+    Go(Option<go::Game>),
+}
+
+impl Board {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Gomoku(_) => "gomoku",
+            Self::Go(_) => "go",
+        }
+    }
+}
+
 struct Room {
     id: String,
     name: String,
@@ -366,7 +369,7 @@ struct Room {
     permanent: bool,
     seats: [Option<String>; 2],
     spectators: HashSet<String>,
-    game: Option<Match>,
+    board: Board,
     same_pair_rematch: bool,
     handicap: Option<Handicap>,
     guidance: VecDeque<Message>,
@@ -374,7 +377,7 @@ struct Room {
 }
 
 impl Room {
-    fn new(id: String, name: String, theme: &'static str, permanent: bool) -> Self {
+    fn new(id: String, name: String, theme: &'static str, permanent: bool, board: Board) -> Self {
         Self {
             id,
             name,
@@ -382,7 +385,7 @@ impl Room {
             permanent,
             seats: [None, None],
             spectators: HashSet::new(),
-            game: None,
+            board,
             same_pair_rematch: false,
             handicap: None,
             guidance: VecDeque::new(),
@@ -397,8 +400,29 @@ impl Room {
     fn count(&self) -> usize {
         self.seats.iter().flatten().count()
     }
+    fn gomoku(&self) -> Option<&Match> {
+        match &self.board {
+            Board::Gomoku(game) => game.as_ref(),
+            _ => None,
+        }
+    }
+    fn gomoku_mut(&mut self) -> Option<&mut Match> {
+        match &mut self.board {
+            Board::Gomoku(game) => game.as_mut(),
+            _ => None,
+        }
+    }
+    fn clear_game(&mut self) {
+        match &mut self.board {
+            Board::Gomoku(game) => *game = None,
+            Board::Go(game) => *game = None,
+        }
+    }
     fn playing(&self) -> bool {
-        self.game.as_ref().is_some_and(Match::playing)
+        match &self.board {
+            Board::Gomoku(game) => game.as_ref().is_some_and(Match::playing),
+            Board::Go(game) => game.as_ref().is_some_and(go::Game::playing),
+        }
     }
     fn joinable(&self) -> bool {
         !self.playing() && self.count() < 2
@@ -442,14 +466,11 @@ pub struct Store {
     started: Instant,
     pub players: HashMap<String, Player>,
     rooms: Vec<Room>,
-    accounts: HashMap<String, Account>,
+    pub(crate) accounts: Accounts,
     next_connection: u64,
     prediction_cursor: usize,
-    ranked_results: UnboundedSender<RankedResult>,
     champion: Option<ChampionBroadcast>,
     pub(crate) tables: Vec<DdzRoom>,
-    pub(crate) ddz_results: Option<UnboundedSender<DdzResult>>,
-    ddz_champion: Option<ChampionBroadcast>,
 }
 
 pub(crate) fn random_token(bytes: usize) -> String {
@@ -466,7 +487,7 @@ pub(crate) fn clean_name(input: Option<&str>, limit: usize) -> String {
 }
 
 impl Store {
-    pub fn new(ranked_results: UnboundedSender<RankedResult>) -> Self {
+    pub fn new() -> Self {
         let rooms = [
             ("1001", "松风棋室", "pine"),
             ("1002", "听雨棋室", "rain"),
@@ -474,21 +495,27 @@ impl Store {
             ("1004", "青石棋室", "stone"),
         ]
         .into_iter()
-        .map(|(id, name, theme)| Room::new(id.into(), name.into(), theme, true))
+        .map(|(id, name, theme)| {
+            Room::new(id.into(), name.into(), theme, true, Board::Gomoku(None))
+        })
+        .chain(
+            [("1201", "星位棋室"), ("1202", "天元棋室")]
+                .into_iter()
+                .map(|(id, name)| {
+                    Room::new(id.into(), name.into(), "bamboo", true, Board::Go(None))
+                }),
+        )
         .collect();
         Self {
             started: Instant::now(),
             archive: None,
             players: HashMap::new(),
             rooms,
-            accounts: HashMap::new(),
+            accounts: Accounts::default(),
             next_connection: 0,
             prediction_cursor: 0,
-            ranked_results,
             champion: None,
             tables: DdzRoom::permanent_tables(),
-            ddz_results: None,
-            ddz_champion: None,
         }
     }
 
@@ -500,7 +527,7 @@ impl Store {
         self.rooms.iter().position(|room| room.id == id)
     }
 
-    /// Gomoku rooms and Dou Dizhu tables share one set of room numbers.
+    /// All games share one set of room numbers.
     pub(crate) fn free_room_id(&self) -> String {
         loop {
             let id = OsRng.gen_range(2000..10000).to_string();
@@ -515,21 +542,31 @@ impl Store {
     }
 
     pub(crate) fn profile(&self, player: &Player) -> Option<&Profile> {
-        self.accounts
-            .get(player.account.as_deref()?)
-            .map(|account| &account.profile)
+        self.accounts.profile(player.account.as_deref()?)
+    }
+
+    pub(crate) fn ranked_player(&self, key: &str) -> Option<RankedPlayer> {
+        let profile = self.profile(self.players.get(key)?)?;
+        Some(RankedPlayer {
+            id: profile.id,
+            name: clean_name(Some(&profile.username), 32),
+        })
+    }
+
+    pub fn account_profile(&self, cookie: Option<&str>) -> Option<&Profile> {
+        self.accounts.profile(&cookie_key(cookie?))
     }
 
     pub fn account_id(&self, cookie: Option<&str>) -> Option<u64> {
-        self.accounts.get(cookie?).map(|account| account.profile.id)
+        self.account_profile(cookie).map(|profile| profile.id)
     }
 
     pub fn authorized(&self, token: &str, cookie: Option<&str>) -> bool {
         self.players.get(token).is_some_and(|player| {
-            player
-                .account
-                .as_deref()
-                .is_none_or(|id| cookie == Some(id) && self.accounts.contains_key(id))
+            player.account.as_deref().is_none_or(|id| {
+                cookie.is_some_and(|value| cookie_key(value) == id)
+                    && self.accounts.profile(id).is_some()
+            })
         })
     }
 
@@ -540,14 +577,14 @@ impl Store {
     }
 
     fn apply_account(&mut self, token: &str, account_id: &str) {
-        let Some(account) = self.accounts.get(account_id) else {
+        let Some(profile) = self.accounts.profile(account_id) else {
             return;
         };
         let player = self.players.get_mut(token).expect("validated player");
         player.account = Some(account_id.into());
-        let name = clean_name(Some(&account.profile.username), 16);
+        let name = clean_name(Some(&profile.username), 16);
         player.name = if name.is_empty() {
-            format!("棋友 {}", account.profile.id)
+            format!("棋友 {}", profile.id)
         } else {
             name
         };
@@ -578,36 +615,38 @@ impl Store {
             }
         };
         if let Some(account_id) = cookie.filter(|_| self.players[&token].account.is_none()) {
-            self.apply_account(&token, account_id);
+            self.apply_account(&token, &cookie_key(account_id));
         }
         token
     }
 
     pub fn establish_account(
         &mut self,
-        player: &str,
+        player: Option<&str>,
         previous: Option<&str>,
         profile: Profile,
-    ) -> String {
+    ) -> std::io::Result<String> {
+        let token = self.accounts.issue(profile)?;
         if let Some(previous) = previous {
-            self.revoke_account(previous);
+            if let Err(error) = self.revoke_account(previous) {
+                self.accounts.remove(&cookie_key(&token))?;
+                return Err(error);
+            }
         }
-        let token = random_token(32);
-        self.accounts.insert(
-            token.clone(),
-            Account {
-                profile,
-                expires: self.now() + ACCOUNT_SECONDS * 1000,
-            },
-        );
-        self.apply_account(player, &token);
+        if let Some(player) = player {
+            self.apply_account(player, &cookie_key(&token));
+        }
         self.publish(None);
-        token
+        Ok(token)
     }
 
-    pub fn revoke_account(&mut self, token: &str) -> bool {
-        if self.accounts.remove(token).is_none() {
-            return false;
+    pub fn revoke_account(&mut self, cookie: &str) -> std::io::Result<bool> {
+        self.clear_account(&cookie_key(cookie))
+    }
+
+    fn clear_account(&mut self, token: &str) -> std::io::Result<bool> {
+        if !self.accounts.remove(token)? {
+            return Ok(false);
         }
         for player in self
             .players
@@ -617,7 +656,7 @@ impl Store {
             player.account = None;
             player.name.clone_from(&player.guest_name);
         }
-        true
+        Ok(true)
     }
 
     fn snapshot(&self, token: &str, player: &Player) -> Value {
@@ -626,21 +665,20 @@ impl Store {
             "me": {"name": player.name, "account": self.profile(player)},
             "serverTime": self.now(),
             "champion": self.champion,
-            "ddzChampion": self.ddz_champion,
             "tables": self.table_summaries(),
             "table": self.table_snapshot(token),
             "online": self.players.values().filter(|player| player.connection.is_some()).count(),
-            "rooms": self.rooms.iter().map(|room| json!({ "id": room.id, "name": room.name, "theme": room.theme,
+            "rooms": self.rooms.iter().map(|room| json!({ "id": room.id, "kind": room.board.kind(), "name": room.name, "theme": room.theme,
                 "count": room.count(), "joinable": room.joinable(), "watchable": room.watchable(), "playing": room.playing() })).collect::<Vec<_>>(),
             "room": room.map(|room| json!({
-                "id": room.id, "name": room.name, "seat": room.seat(token).map_or(-1, |seat| seat as i8),
+                "id": room.id, "kind": room.board.kind(), "name": room.name, "seat": room.seat(token).map_or(-1, |seat| seat as i8),
                 "seats": room.seats.each_ref().map(|seat| seat.as_ref().and_then(|key| self.players.get(key)).map(|person| json!({
                     "name": person.name, "ready": person.ready, "online": person.connection.is_some(),
                     "avatar": self.profile(person).map_or("", |profile| profile.avatar.as_str()) }))),
-                "game": room.game, "guidance": room.guidance,
-                "prediction": room.game.as_ref().filter(|g| g.playing()).and_then(|g| g.predictions.get(&g.board)?.as_ref()),
+                "game": room.board, "guidance": room.guidance,
+                "prediction": room.gomoku().filter(|g| g.playing()).and_then(|g| g.predictions.get(&g.board)?.as_ref()),
                 "handicap": room.handicap.as_ref().map(|handicap| json!({ "level": handicap.level, "giver": room.seat(&handicap.giver) })),
-                "undoColor": room.game.as_ref().and_then(Match::undo_candidate),
+                "undoColor": room.gomoku().and_then(Match::undo_candidate),
                 "spectatorCount": room.spectators.iter().filter(|name| self.online(name)).count()
             }))
         })
@@ -670,7 +708,7 @@ impl Store {
             let index = self.prediction_cursor % count;
             self.prediction_cursor = (index + 1) % count;
             let room = &mut self.rooms[index];
-            let Some(game) = room.game.as_mut() else {
+            let Board::Gomoku(Some(game)) = &mut room.board else {
                 continue;
             };
             if !game.playing() || game.predictions.contains_key(&game.board) {
@@ -698,7 +736,7 @@ impl Store {
         let Some(index) = self.room_index(&position.room) else {
             return;
         };
-        let Some(game) = self.rooms[index].game.as_mut() else {
+        let Some(game) = self.rooms[index].gomoku_mut() else {
             return;
         };
         if !game.playing() || game.prediction_id != position.game_id {
@@ -717,17 +755,6 @@ impl Store {
         if current || trend_changed {
             self.publish(Some(&position.room));
         }
-    }
-
-    pub fn set_ddz_champion(&mut self, champion: ChampionBroadcast) {
-        if !champion.expired() && self.ddz_champion.as_ref() != Some(&champion) {
-            self.ddz_champion = Some(champion);
-            self.publish(None);
-        }
-    }
-
-    pub fn attach_ddz_results(&mut self, results: UnboundedSender<DdzResult>) {
-        self.ddz_results = Some(results);
     }
 
     pub fn connect(&mut self, token: &str) -> (u64, watch::Receiver<String>) {
@@ -772,7 +799,7 @@ impl Store {
                 .is_some_and(|key| self.players[key].connection.is_some())
         });
         if room.playing() {
-            if let Some(game) = &mut self.rooms[index].game {
+            if let Some(game) = self.rooms[index].gomoku_mut() {
                 game.set_connected(online, now);
             }
         } else if online
@@ -783,49 +810,48 @@ impl Store {
                 .all(|key| self.players[key].ready)
         {
             self.rooms[index].assign_colors();
-            let handicap = self.rooms[index]
-                .handicap
-                .as_ref()
-                .map_or(0, |handicap| handicap.level);
-            let players = self.rooms[index].seats.each_ref().map(|seat| {
-                let profile = self.profile(&self.players[seat.as_ref()?])?;
-                Some(RankedPlayer {
-                    id: profile.id,
-                    name: clean_name(Some(&profile.username), 32),
-                })
-            });
-            // Handicap games stay off the daily ranking.
-            let match_id = random_token(16);
-            let ranked = (handicap == 0 && players.iter().any(Option::is_some)).then(|| {
-                (
-                    RankedMatch {
-                        id: match_id.clone(),
-                        players,
-                    },
-                    self.ranked_results.clone(),
-                )
-            });
-            let room = &mut self.rooms[index];
-            let mut game = Match::new(now, ranked, handicap);
+            let room = &self.rooms[index];
+            let id = random_token(16);
             let names = room
                 .seats
                 .iter()
                 .flatten()
                 .map(|key| self.players[key].name.clone())
                 .collect();
-            game.journal = Journal::start(
+            let handicap = room.handicap.as_ref().map_or(0, |h| h.level);
+            let mode = match &room.board {
+                Board::Go(_) => "19 路 · 数子法 · 白方加 7.5 点",
+                Board::Gomoku(_) => HANDICAP_LABELS[usize::from(handicap)],
+            };
+            let mut journal = Journal::start(
                 self.archive.as_ref(),
-                &match_id,
-                "gomoku",
+                &id,
+                room.board.kind(),
                 &room.id,
                 names,
-                HANDICAP_LABELS[usize::from(handicap)],
+                mode,
             );
-            for &index in HANDICAP_STONES[usize::from(handicap)] {
-                game.journal
-                    .event(Some(0), "预置黑子", json!({"index":index}));
+            if handicap == 0 {
+                journal.rank(
+                    room.seats
+                        .each_ref()
+                        .map(|seat| self.ranked_player(seat.as_ref()?)),
+                );
             }
-            room.game = Some(game);
+            let board = match &room.board {
+                Board::Go(_) => Board::Go(Some(go::Game::new(journal))),
+                Board::Gomoku(_) => {
+                    let mut game = Match::new(now, handicap);
+                    game.journal = journal;
+                    for &index in HANDICAP_STONES[usize::from(handicap)] {
+                        game.journal
+                            .event(Some(0), "预置黑子", json!({"index":index}));
+                    }
+                    Board::Gomoku(Some(game))
+                }
+            };
+            let room = &mut self.rooms[index];
+            room.board = board;
             for key in room.seats.iter().flatten() {
                 self.players.get_mut(key).expect("occupied seat").ready = false;
             }
@@ -841,17 +867,9 @@ impl Store {
         if dirty {
             self.champion = None;
         }
-        if self
-            .ddz_champion
-            .as_ref()
-            .is_some_and(ChampionBroadcast::expired)
-        {
-            self.ddz_champion = None;
-            dirty = true;
-        }
         dirty |= self.tick_tables(now);
         for room in &mut self.rooms {
-            if let Some(game) = &mut room.game {
+            if let Some(game) = room.gomoku_mut() {
                 dirty |= game.expire(now);
                 if game.expire_undo(now) {
                     room.announce("悔棋请求超时，已自动拒绝。".into());
@@ -870,14 +888,11 @@ impl Store {
             self.players.remove(&token);
             dirty = true;
         }
-        let expired: Vec<_> = self
-            .accounts
-            .iter()
-            .filter(|(_, account)| now >= account.expires)
-            .map(|(token, _)| token.clone())
-            .collect();
-        for token in expired {
-            dirty |= self.revoke_account(&token);
+        for key in self.accounts.expired() {
+            match self.clear_account(&key) {
+                Ok(removed) => dirty |= removed,
+                Err(error) => eprintln!("expired account session: {error}"),
+            }
         }
         if dirty {
             self.publish(None);
@@ -898,9 +913,14 @@ impl Store {
             room.seats[seat] = None;
             room.same_pair_rematch = false;
             room.handicap = None;
-            if let Some(game) = &mut room.game {
+            if let Some(game) = room.gomoku_mut() {
                 if !game.expire(now) && game.playing() {
                     game.finish(Some(2 - seat as u8), "left");
+                }
+            }
+            if let Board::Go(Some(game)) = &mut room.board {
+                if game.playing() {
+                    game.finish(2 - seat as u8, "left");
                 }
             }
             for key in room.seats.iter().flatten() {
@@ -913,7 +933,7 @@ impl Store {
         player.room = None;
         player.ready = false;
         if room.count() == 0 {
-            room.game = None;
+            room.clear_game();
             if room.spectators.is_empty() {
                 if room.permanent {
                     room.guidance.clear();
@@ -955,7 +975,7 @@ impl Store {
                 .iter_mut()
                 .find(|seat| seat.is_none())
                 .expect("available seat") = Some(token.into());
-            room.game = None;
+            room.clear_game();
             room.same_pair_rematch = false;
             room.handicap = None;
         }
@@ -1019,8 +1039,8 @@ impl Store {
                 }
                 player.name = name;
             }
-            Some("create") => {
-                if current.is_some() {
+            Some("create" | "go-create") => {
+                if self.players[token].room.is_some() {
                     return Err("请先退出当前房间。");
                 }
                 if self.rooms.len() >= 100 {
@@ -1033,7 +1053,12 @@ impl Store {
                 } else {
                     name
                 };
-                self.rooms.push(Room::new(id, name, "pine", false));
+                let board = if action == Some("go-create") {
+                    Board::Go(None)
+                } else {
+                    Board::Gomoku(None)
+                };
+                self.rooms.push(Room::new(id, name, "pine", false, board));
                 self.join(token, self.rooms.len() - 1, false)?;
             }
             Some("join" | "watch") => {
@@ -1046,12 +1071,23 @@ impl Store {
                     .ok_or("没有找到这个房间，请核对房间号。")?;
                 self.join(token, index, action == Some("watch"))?;
             }
-            Some("quick") => {
+            Some("quick" | "go-quick") => {
+                let kind = if action == Some("go-quick") {
+                    "go"
+                } else {
+                    "gomoku"
+                };
                 let index = self
                     .rooms
                     .iter()
-                    .position(|room| room.joinable() && room.count() == 1)
-                    .or_else(|| self.rooms.iter().position(Room::joinable))
+                    .position(|room| {
+                        room.board.kind() == kind && room.joinable() && room.count() == 1
+                    })
+                    .or_else(|| {
+                        self.rooms
+                            .iter()
+                            .position(|room| room.board.kind() == kind && room.joinable())
+                    })
                     .ok_or("暂时没有可加入的房间，可以创建一间新棋室。")?;
                 self.join(token, index, false)?;
             }
@@ -1084,6 +1120,9 @@ impl Store {
                     .ok_or("请选择让子档位。")?;
                 let name = self.players[token].name.clone();
                 let room = &mut self.rooms[index];
+                if matches!(room.board, Board::Go(_)) {
+                    return Err("围棋采用分先对局。");
+                }
                 if room.playing() {
                     return Err("对局进行中，无法修改让子。");
                 }
@@ -1116,8 +1155,7 @@ impl Store {
                 let name = self.players[token].name.clone();
                 let room = &mut self.rooms[index];
                 let color = room.seat(token).ok_or("只有入座棋手可以悔棋。")? as u8 + 1;
-                room.game
-                    .as_mut()
+                room.gomoku_mut()
                     .ok_or("对局尚未开始。")?
                     .request_undo(color, now)?;
                 room.announce(format!("{name} 请求悔棋，等待对方回应。"));
@@ -1129,8 +1167,7 @@ impl Store {
                 let room = &mut self.rooms[index];
                 let color = room.seat(token).ok_or("没有需要回应的悔棋请求。")? as u8 + 1;
                 let game = room
-                    .game
-                    .as_mut()
+                    .gomoku_mut()
                     .filter(|game| game.undo.is_some_and(|request| request.color != color))
                     .ok_or("没有需要回应的悔棋请求。")?;
                 let accept = data["accept"].as_bool().unwrap_or(false);
@@ -1141,6 +1178,29 @@ impl Store {
                     format!("{name} 拒绝了悔棋。")
                 });
             }
+            Some(
+                action @ ("go-move" | "go-pass" | "go-resign" | "go-mark" | "go-confirm"
+                | "go-resume"),
+            ) => {
+                let index = current.ok_or("请先加入围棋棋室。")?;
+                let room = &self.rooms[index];
+                let seat = room.seat(token).ok_or("只有入座棋手可以操作。")?;
+                if action != "go-resign"
+                    && !room
+                        .seats
+                        .iter()
+                        .all(|s| s.as_ref().is_some_and(|key| self.online(key)))
+                {
+                    return Err("请等待双方棋手就位。");
+                }
+                let Board::Go(Some(game)) = &mut self.rooms[index].board else {
+                    return Err("请等待围棋对局开始。");
+                };
+                game.action(seat, action, data)?;
+                if game.playing() {
+                    return Ok(Some(self.rooms[index].id.clone()));
+                }
+            }
             Some("move") => {
                 let now = self.now();
                 let room = &mut self.rooms[current.ok_or("只有入座棋手可以落子。")?];
@@ -1148,8 +1208,7 @@ impl Store {
                 let index = data["index"]
                     .as_u64()
                     .and_then(|value| usize::try_from(value).ok());
-                room.game
-                    .as_mut()
+                room.gomoku_mut()
                     .ok_or("请等待双方准备后开局。")?
                     .play(color, index, now)?;
             }
@@ -1164,22 +1223,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn go_rooms_match_only_go_players_and_preserve_seats_during_reconnection() {
+        let mut store = Store::new();
+        let [host, guest, watcher] = std::array::from_fn(|_| store.session(None, None));
+        for token in [&host, &guest, &watcher] {
+            store.connect(token);
+        }
+        store
+            .command(&host, &json!({"action":"go-create"}))
+            .unwrap();
+        let room = store.players[&host].room.clone().unwrap();
+        store.command(&guest, &json!({"action":"quick"})).unwrap();
+        assert_ne!(store.players[&guest].room.as_ref(), Some(&room));
+        store.leave(&guest);
+        store
+            .command(&guest, &json!({"action":"go-quick"}))
+            .unwrap();
+        assert_eq!(store.players[&guest].room.as_ref(), Some(&room));
+        store
+            .command(&watcher, &json!({"action":"watch","id":room}))
+            .unwrap();
+        for token in [&host, &guest] {
+            store
+                .command(token, &json!({"action":"ready","ready":true}))
+                .unwrap();
+        }
+        let index = store.room_index(&room).unwrap();
+        let [black, white] = store.rooms[index].seats.clone().map(Option::unwrap);
+        let snapshot = |s: &Store| s.snapshot(&watcher, &s.players[&watcher])["room"].clone();
+        assert_eq!(snapshot(&store)["kind"], "go");
+        assert_eq!(snapshot(&store)["seat"], -1);
+        assert!(store.next_prediction().is_none());
+        let play = json!({"action":"go-move","index":180});
+        for token in [&watcher, &white] {
+            assert!(store.command(token, &play).is_err());
+        }
+        assert!(
+            store
+                .command(&black, &json!({"action":"move","index":180}))
+                .is_err()
+        );
+        let connection = store.players[&white].connection.as_ref().unwrap().0;
+        store.disconnect(&white, connection);
+        assert!(store.command(&black, &play).is_err());
+        store.connect(&white);
+        store.command(&black, &play).unwrap();
+        assert_eq!(snapshot(&store)["game"]["board"][180], 1);
+        store.leave(&white);
+        assert_eq!(snapshot(&store)["game"]["reason"], "left");
+        assert_eq!(snapshot(&store)["game"]["winner"], 1);
+        store.leave(&black);
+        store.leave(&watcher);
+        assert!(store.room_index(&room).is_none());
+    }
+
+    #[test]
     fn rematch_swaps_colors_and_keeps_ranked_identities_with_the_players() {
-        let (scores, _results) = tokio::sync::mpsc::unbounded_channel();
-        let mut store = Store::new(scores);
+        let mut store = Store::new();
         let first = store.session(None, None);
         let second = store.session(None, None);
         let newcomer = store.session(None, None);
         for (token, id) in [(&first, 30), (&second, 40)] {
-            store.establish_account(
-                token,
-                None,
-                Profile {
-                    id,
-                    username: format!("棋手 {id}"),
-                    avatar: String::new(),
-                },
-            );
+            store
+                .establish_account(
+                    Some(token),
+                    None,
+                    Profile {
+                        id,
+                        username: format!("棋手 {id}"),
+                        avatar: String::new(),
+                        admin: false,
+                    },
+                )
+                .unwrap();
             store.connect(token);
             store.join(token, 0, false).unwrap();
         }
@@ -1193,16 +1309,13 @@ mod tests {
         };
         ready(&mut store);
         let opening = store.rooms[0].seats.clone();
-        store.rooms[0]
-            .game
-            .as_mut()
-            .unwrap()
-            .finish(Some(1), "line");
+        store.rooms[0].gomoku_mut().unwrap().finish(Some(1), "line");
         ready(&mut store);
         let room = &store.rooms[0];
         assert_eq!(room.seats, [opening[1].clone(), opening[0].clone()]);
-        let (ranked, _) = room.game.as_ref().unwrap().ranked.as_ref().unwrap();
-        for (seat, profile) in room.seats.iter().zip(&ranked.players) {
+        let ranked = &room.gomoku().unwrap().journal.ranked_players;
+        assert_eq!(ranked.len(), 2);
+        for (seat, profile) in room.seats.iter().zip(ranked) {
             let player = &store.players[seat.as_ref().unwrap()];
             assert_eq!(
                 store.profile(player).unwrap().id,
@@ -1216,8 +1329,7 @@ mod tests {
 
     /// Two connected guests seated in room 0.
     fn seated_pair() -> (Store, String, String) {
-        let (scores, _results) = tokio::sync::mpsc::unbounded_channel();
-        let mut store = Store::new(scores);
+        let mut store = Store::new();
         let first = store.session(None, None);
         let second = store.session(None, None);
         for token in [&first, &second] {
@@ -1272,7 +1384,7 @@ mod tests {
         };
         store.save_prediction(&opening, forecast.clone());
         assert_eq!(
-            store.rooms[0].game.as_ref().unwrap().black_win_history,
+            store.rooms[0].gomoku().unwrap().black_win_history,
             [Some(60), None]
         );
         let visible =
@@ -1284,13 +1396,12 @@ mod tests {
             .unwrap();
         assert_eq!(visible(&store)["black"], 60);
         assert_eq!(
-            store.rooms[0].game.as_ref().unwrap().black_win_history,
+            store.rooms[0].gomoku().unwrap().black_win_history,
             [Some(60)]
         );
         assert!(store.next_prediction().is_none());
         store.rooms[0]
-            .game
-            .as_mut()
+            .gomoku_mut()
             .unwrap()
             .finish(Some(1), "timeout");
         start(&mut store, [&first, &second]);
@@ -1317,17 +1428,13 @@ mod tests {
             start(&mut store, [&giver, &receiver]);
             let room = &store.rooms[0];
             assert_eq!(room.seats[1].as_deref(), Some(giver.as_str()));
-            let game = room.game.as_ref().unwrap();
+            let game = room.gomoku().unwrap();
             assert_eq!((game.turn, game.moves, game.handicap), (2, 3, 3));
             for index in [112, 128, 126] {
                 assert_eq!(game.board[index], 1);
             }
-            assert!(game.ranked.is_none());
-            store.rooms[0]
-                .game
-                .as_mut()
-                .unwrap()
-                .finish(Some(1), "line");
+            assert!(game.journal.ranked_players.is_empty());
+            store.rooms[0].gomoku_mut().unwrap().finish(Some(1), "line");
         }
         store
             .command(&receiver, &json!({"action": "handicap", "level": 0}))
@@ -1368,7 +1475,7 @@ mod tests {
         store
             .command(&white, &json!({"action": "undo-reply", "accept": true}))
             .unwrap();
-        let game = store.rooms[0].game.as_ref().unwrap();
+        let game = store.rooms[0].gomoku().unwrap();
         assert_eq!((game.board[112], game.moves, game.turn), (0, 0, 1));
         assert_eq!(game.last, None);
         assert_eq!(game.undo_left, [2, 3]);
@@ -1378,13 +1485,13 @@ mod tests {
         store
             .command(&white, &json!({"action": "undo-reply", "accept": false}))
             .unwrap();
-        let game = store.rooms[0].game.as_ref().unwrap();
+        let game = store.rooms[0].gomoku().unwrap();
         assert_eq!((game.board[112], game.turn), (1, 2));
         assert!(game.turn_deadline.is_some());
         assert!(store.command(&black, &undo).is_err(), "refused move stays");
         play(&mut store, &white, 0);
         play(&mut store, &black, 1);
-        assert_eq!(store.rooms[0].game.as_ref().unwrap().undo_left, [1, 3]);
+        assert_eq!(store.rooms[0].gomoku().unwrap().undo_left, [1, 3]);
         store.command(&black, &undo).unwrap();
         store
             .command(&white, &json!({"action": "undo-reply", "accept": true}))
@@ -1401,7 +1508,7 @@ mod tests {
         play(&mut store, &black, 112);
         store.command(&black, &json!({"action": "undo"})).unwrap();
         let now = store.now();
-        let game = store.rooms[0].game.as_mut().unwrap();
+        let game = store.rooms[0].gomoku_mut().unwrap();
         assert!(game.expire_undo(now + UNDO_MS));
         assert!(game.undo.is_none() && game.board[112] == 1 && game.turn == 2);
         assert!(game.turn_deadline.is_some());
@@ -1411,7 +1518,7 @@ mod tests {
         store.command(&black, &json!({"action": "undo"})).unwrap();
         let connection = store.players[&white].connection.as_ref().unwrap().0;
         store.disconnect(&white, connection);
-        let game = store.rooms[0].game.as_ref().unwrap();
+        let game = store.rooms[0].gomoku().unwrap();
         assert!(game.undo.is_none());
         assert_eq!(game.undo_left[0], 2, "a cancelled request is refunded");
         assert!(game.turn_deadline.is_none() && game.turn_remaining.is_some());

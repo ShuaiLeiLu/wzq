@@ -45,6 +45,10 @@ impl Sub2Api {
         Ok(Self { origin, client })
     }
 
+    pub fn is_issuer_page(&self, referer: &str) -> bool {
+        Url::parse(referer).is_ok_and(|url| url.origin() == self.origin.origin())
+    }
+
     async fn request(
         &self,
         path: &str,
@@ -74,6 +78,12 @@ impl Sub2Api {
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(ApiError(status, "登录请求过于频繁，请稍后重试。"));
         }
+        if path == "me" && matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            return Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "智算登录已过期，请重新进入娱乐中心。",
+            ));
+        }
         if status.is_redirection() || status.is_server_error() {
             return Err(unavailable());
         }
@@ -99,6 +109,10 @@ impl Sub2Api {
                 StatusCode::BAD_GATEWAY,
                 "智算登录服务未返回有效的登录凭据。",
             ))?;
+        self.verified_profile(token).await
+    }
+
+    pub async fn verified_profile(&self, token: &str) -> Result<Profile, ApiError> {
         let profile = self.request("me", None, Some(token)).await?;
         let id = profile["id"]
             .as_u64()
@@ -124,6 +138,7 @@ impl Sub2Api {
             .map(|url| url.to_string())
             .unwrap_or_default();
         Ok(Profile {
+            admin: profile["role"].as_str() == Some("admin"),
             id,
             username: if name.is_empty() {
                 format!("棋友 {id}")

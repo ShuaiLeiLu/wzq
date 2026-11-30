@@ -1,9 +1,11 @@
+import { GO_COLUMNS, GO_SIZE, GO_FACTS, GO_RULES, goCoordinate, goMessage, goScore } from './go.js';
+import { createRewards } from './rewards.js';
 import { createDdz } from './ddz.js';
 import { openHistory } from './history.js';
 
 const $ = selector => document.querySelector(selector);
-const PATHS = { hub: '/', gomoku: '/wzq', ddz: '/ddz' };
-const GAME_NAMES = { gomoku: '五子棋', ddz: '斗地主' };
+const PATHS = { hub: '/', gomoku: '/wzq', go: '/go', ddz: '/ddz', rewards: '/rewards', admin: '/admin' };
+const GAME_NAMES = { gomoku: '五子棋', go: '围棋', ddz: '斗地主' };
 
 const TURN_MS = 30_000;
 const SIZE = 15;
@@ -66,7 +68,8 @@ let retryTimer;
 let visibleRoom = null;
 let renderedRooms = '';
 let filter = 'all';
-let boardFocus = 112;
+let boardSize = 0;
+let boardFocus = 0;
 let dialogAction = null;
 let authBusy = false;
 let authStep = 'credentials';
@@ -77,8 +80,7 @@ let oddsWorker = null;
 let sideRankingTimer;
 let rankingTimer;
 let rankingPending = false;
-let rankingGame = 'gomoku';
-let hubRankingTimer;
+let sideRankingKey = '';
 let view = viewFromPath();
 let knownRoom = null;
 let knownTable = null;
@@ -96,7 +98,7 @@ const linkedAction = linkParams.get('view') === 'watch' ? 'watch' : 'join';
 
 function viewFromPath() {
   const path = location.pathname.replace(/\/+$/, '');
-  return path === '/ddz' ? 'ddz' : path === '/wzq' ? 'gomoku' : 'hub';
+  return Object.keys(PATHS).find(game => PATHS[game] === path) ?? 'hub';
 }
 
 function serverNow() {
@@ -173,7 +175,7 @@ async function post(path, data, authenticated = false) {
     throw new Error('连接暂时不可用，请稍后重试。');
   }
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || '操作未完成，请重试。');
+  if (!response.ok) throw Object.assign(new Error(result.error || '操作未完成，请重试。'), {status: response.status});
   return result;
 }
 
@@ -233,7 +235,7 @@ async function connect(identity) {
       if (requestedRoom) {
         const id = requestedRoom;
         requestedRoom = null;
-        if (!state.room) run(linkedAction, { id }).then(ok => { if (!ok) syncURL(null); });
+        if (!state.room && !state.table) run(linkedAction, { id }).then(ok => { if (!ok) syncURL(null); });
       }
     };
     source.onerror = () => {
@@ -275,17 +277,14 @@ function renderHeader() {
   setText(online.querySelector('span'), connected ? `${state.online} 位在线` : state ? '正在重连' : '正在连接');
   for (const button of document.querySelectorAll('[data-network]')) button.disabled = !connected;
 
-  const champions = [
-    ['gomoku', state?.champion?.winner],
-    ['ddz', state?.ddzChampion?.winner]
-  ].filter(([game, winner]) => winner && (view === 'hub' || view === game));
-  setHTML($('#champion .champion-inner'), champions.map(([game, winner]) => `
+  const winner = state?.champion?.winner;
+  setHTML($('#champion .champion-inner'), winner ? `
     <div class="champion-entry">
-      <span class="champion-tag">${icon('crown')}昨日${GAME_NAMES[game]}榜首</span>
+      <span class="champion-tag">${icon('crown')}昨日总榜榜首</span>
       <p>恭喜 <b>${escapeHTML(winner.name)}</b> 拿下昨日第一</p>
       <strong class="champion-score">${scoreText(winner.points)} 分</strong>
-    </div>`).join(''));
-  $('#champion').hidden = champions.length === 0;
+    </div>` : '');
+  $('#champion').hidden = !winner;
 
   if (!state) return;
   const { me } = state;
@@ -311,9 +310,10 @@ function roomThumb(room) {
   if (room.count >= 1) stones.push([7, 7, 'b']);
   if (room.count === 2) stones.push([8, 6, 'w']);
   if (room.playing) stones.push([8, 8, 'b'], [6, 8, 'w', 'last']);
-  const position = value => `${(6.25 * (value + 1)).toFixed(3)}%`;
+  const step = room.kind === 'go' ? 5 : 6.25;
+  const position = value => `${step * (value + 1)}%`;
   const discs = stones.map(([x, y, color, last]) => `<i class="mini-stone ${color}${last ? ' last' : ''}" style="left:${position(x)};top:${position(y)}"></i>`).join('');
-  return `<div class="room-thumb" aria-hidden="true"><div class="wood"><div class="wood-lines"></div>${discs}</div></div>`;
+  return `<div class="room-thumb" aria-hidden="true"><div class="wood${room.kind === 'go' ? ' go-art-board' : ''}"><div class="wood-lines"></div>${discs}</div></div>`;
 }
 
 function roomCard(room) {
@@ -331,25 +331,35 @@ function roomCard(room) {
     <div class="room-main">
       <div class="room-title"><h3 title="${escapeHTML(room.name)}">${escapeHTML(room.name)}</h3><span class="room-no">#${room.id}</span><span class="chip ${chipTone}"><i></i>${status}</span></div>
       <div class="room-seats"><span>${seats}${room.count} / 2 入座</span><span class="vacant">${note}</span></div>
-      <div class="room-foot"><span>15 × 15 · 每手 30 秒</span><div class="room-actions">${watch}${join}</div></div>
+      <div class="room-foot"><span>${room.kind === 'go' ? '19 路 · 白方加 7.5 点' : '15 × 15 · 每手 30 秒'}</span><div class="room-actions">${watch}${join}</div></div>
     </div>
   </article>`;
 }
 
 function renderLobby() {
+  if (el.lobby.dataset.game !== view) {
+    el.lobby.dataset.game = view;
+    for (const node of el.lobby.querySelectorAll('[data-board-game]')) node.hidden = node.dataset.boardGame !== view;
+    el.search.value = '';
+    el.joinCode.value = '';
+    showJoinError('');
+    filter = 'all';
+    for (const option of el.lobby.querySelectorAll('[data-filter]')) option.setAttribute('aria-pressed', String(option.dataset.filter === filter));
+  }
   if (!state) return;
-  const playing = state.rooms.filter(room => room.playing).length;
+  const rooms = state.rooms.filter(room => room.kind === view);
+  const playing = rooms.filter(room => room.playing).length;
   setText($('#stat-online'), String(state.online));
   setText($('#stat-playing'), String(playing));
   setText($('#hero-chip-title'), playing ? `${playing} 局正在对弈` : '棋桌已备好');
   setText($('#hero-chip-note'), playing ? '点「观战」旁观高手过招' : '邀一位棋友，来一局');
 
   const query = el.search.value.trim().toLowerCase().replace(/^#/, '');
-  const matches = state.rooms.filter(room => (filter === 'all' || (filter === 'open' ? room.joinable : room.watchable))
+  const matches = rooms.filter(room => (filter === 'all' || (filter === 'open' ? room.joinable : room.watchable))
     && (room.name.toLowerCase().includes(query) || room.id.includes(query)));
-  setText($('#room-count'), matches.length === state.rooms.length
-    ? `${state.rooms.length} 间棋室 · ${playing} 局对弈中`
-    : `显示 ${matches.length} / ${state.rooms.length} 间`);
+  setText($('#room-count'), matches.length === rooms.length
+    ? `${rooms.length} 间棋室 · ${playing} 局对弈中`
+    : `显示 ${matches.length} / ${rooms.length} 间`);
 
   const signature = JSON.stringify([connected, matches]);
   if (signature === renderedRooms) return;
@@ -386,70 +396,78 @@ async function refreshSideRanking(listId = '#side-rank-list', ownId = '#side-ran
       <span class="rank-who"><b>${escapeHTML(row.name)}</b><small>${row.wins} 胜 ${row.losses} 负</small></span>
       <span class="points${row.points < 0 ? ' negative' : ''}">${scoreText(row.points)}</span>
     </li>`).join('');
-    setHTML(list, rows || '<li class="rank-empty">今天还没有棋手上榜，下一局就是你的。</li>');
+    setHTML(list, rows || '<li class="rank-empty">今天还没有玩家上榜。</li>');
     if (ownId) setHTML($(ownId), ownRankText(ranking));
   } catch {
     setHTML(list, '<li class="rank-empty">暂时无法读取排行榜。</li>');
   }
 }
 
-function watchSideRanking(active) {
-  if (active && !sideRankingTimer) {
-    refreshSideRanking();
-    sideRankingTimer = setInterval(() => { if (!document.hidden) refreshSideRanking(); }, 30_000);
-  } else if (!active && sideRankingTimer) {
-    clearInterval(sideRankingTimer);
-    sideRankingTimer = null;
-  }
-}
-
-function watchHubRanking(active) {
-  const refresh = () => {
-    refreshSideRanking('#hub-rank-gomoku', null);
-    ddz.refreshHubRanking();
-  };
-  if (active && !hubRankingTimer) {
-    refresh();
-    hubRankingTimer = setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
-  } else if (!active && hubRankingTimer) {
-    clearInterval(hubRankingTimer);
-    hubRankingTimer = null;
-  }
+function watchSideRanking(list, own, accountId) {
+  const key = `${list}:${accountId}`;
+  if (sideRankingKey === key) return;
+  sideRankingKey = key;
+  clearInterval(sideRankingTimer);
+  if (!list) return;
+  const refresh = () => refreshSideRanking(list, own);
+  refresh();
+  sideRankingTimer = setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
 }
 
 function renderHub() {
   if (!state) return;
-  const rooms = state.rooms;
+  const rooms = state.rooms.filter(room => room.kind === 'gomoku');
+  const goRooms = state.rooms.filter(room => room.kind === 'go');
+  const goPlaying = goRooms.filter(room => room.playing).length;
   const tables = state.tables;
   const gomokuPlaying = rooms.filter(room => room.playing).length;
   const ddzPlaying = tables.filter(room => room.playing).length;
   setText($('#hub-stat-online'), String(state.online));
-  setText($('#hub-stat-playing'), String(gomokuPlaying + ddzPlaying));
+  setText($('#hub-stat-playing'), String(gomokuPlaying + goPlaying + ddzPlaying));
   const gomokuOpen = rooms.filter(room => room.joinable).length;
   const ddzWaiting = tables.filter(room => room.joinable && room.humans > 0).length;
+  setText($('#hub-go-chip span'), goPlaying ? `${goPlaying} 局对弈中` : `${goRooms.filter(room => room.joinable).length} 间可入座`);
   setText($('#hub-gomoku-chip span'), gomokuPlaying ? `${gomokuPlaying} 局对弈中` : `${gomokuOpen} 间可入座`);
   setText($('#hub-ddz-chip span'), ddzPlaying ? `${ddzPlaying} 桌对局中` : ddzWaiting ? `${ddzWaiting} 桌等人` : '机器人随时补位');
 }
 
 /* ---------- Board ---------- */
 
-function buildBoard() {
-  $('#coords-top').innerHTML = COLUMNS.map(column => `<span>${column}</span>`).join('');
-  $('#coords-left').innerHTML = COLUMNS.map((_, index) => `<span>${index + 1}</span>`).join('');
+function buildBoard(go) {
+  const size = go ? GO_SIZE : SIZE;
+  if (boardSize === size) return;
+  boardSize = size;
+  boardFocus = Math.floor(size * size / 2);
+  points.length = 0;
+  const columns = go ? [...GO_COLUMNS] : COLUMNS;
+  const wood = el.board.closest('.board-wood');
+  wood.classList.toggle('go-board', go);
+  $('#coords-top').innerHTML = columns.map(column => `<span>${column}</span>`).join('');
+  $('#coords-left').innerHTML = columns.map((_, i) => `<span>${go ? size - i : i + 1}</span>`).join('');
   const fragment = document.createDocumentFragment();
-  for (let index = 0; index < SIZE * SIZE; index++) {
+  const stars = [3, 9, 15];
+  for (let index = 0; index < size * size; index++) {
     const point = document.createElement('button');
     point.type = 'button';
     point.className = 'point';
+    const col = index % size, row = Math.floor(index / size);
+    if (go && stars.includes(col) && stars.includes(row)) point.classList.add('star');
     point.dataset.index = index;
-    point.dataset.coordinate = `${COLUMNS[index % SIZE]}${Math.floor(index / SIZE) + 1}`;
+    point.dataset.coordinate = go ? goCoordinate(index) : `${columns[col]}${row + 1}`;
     point.tabIndex = index === boardFocus ? 0 : -1;
     point.innerHTML = '<span class="disc"></span>';
     points.push(point);
     fragment.append(point);
   }
-  el.board.append(fragment);
+  el.board.replaceChildren(fragment);
+}
 
+function decorateBoards() {
+  const goStones = [[3,3],[15,15],[16,3],[3,15],[14,3],[16,5],[15,5],[16,6],[14,6],[15,7],[10,3],[5,15],[5,16],[6,15]];
+  for (const board of document.querySelectorAll('.go-art-board')) {
+    board.insertAdjacentHTML('beforeend', goStones.map(([x, y], i) =>
+      `<i class="mini-stone ${i % 2 ? 'w' : 'b'}" style="left:${5 * (x + 1)}%;top:${5 * (y + 1)}%"></i>`).join(''));
+  }
   const hero = $('#hero-board');
   const opening = [[7, 7, 'b'], [8, 6, 'w'], [8, 8, 'b'], [6, 6, 'w'], [9, 9, 'b'], [10, 10, 'w'], [6, 8, 'b'], [7, 8, 'w'], [9, 7, 'b'],
     [6, 5, 'w'], [10, 8, 'b'], [5, 9, 'w'], [8, 9, 'b'], [7, 10, 'w'], [9, 8, 'b'], [11, 8, 'w'], [7, 6, 'b'], [5, 4, 'w'], [9, 6, 'b', 'last']];
@@ -461,6 +479,13 @@ function buildBoard() {
 
 function matchMessage(room) {
   const { game, seats, seat } = room;
+  if (room.kind === 'go' && connected) {
+    if (game && game.status !== 'finished' && !seats.every(person => person?.online)) {
+      return ['clock', '棋手正在重连', '棋室保留座位 45 秒，双方恢复连接后继续。'];
+    }
+    const message = goMessage(room);
+    if (message) return message;
+  }
   if (seat === -1) {
     if (!connected) return ['clock', '正在重连', '连接恢复后会同步棋盘和对话。'];
     if (game?.status === 'finished') {
@@ -503,7 +528,7 @@ function renderSeat(node, room, index, isSelf) {
   const person = seats[index];
   const playing = game?.status === 'playing';
   const active = Boolean(person?.online && (playing ? game.turn === index + 1 : person.ready));
-  const label = !person ? '空座' : !person.online ? '重连中' : playing ? (game.turn === index + 1 ? '落子中' : '等待') : person.ready ? '已准备' : '未准备';
+  const label = !person ? '空座' : !person.online ? '重连中' : game?.status === 'scoring' ? (game.confirmed[index] ? '已确认' : '数子中') : playing ? (game.turn === index + 1 ? '落子中' : '等待') : person.ready ? '已准备' : '未准备';
   const color = playing || (game && !room.handicap) ? (index === 0 ? '黑棋' : '白棋')
     : room.handicap ? (room.handicap.giver === index ? `下局执白 · ${HANDICAP_LABELS[room.handicap.level]}` : '下局执黑 · 受让')
       : '开局时抽签分黑白';
@@ -611,37 +636,43 @@ function renderRoom(room) {
   const playing = game?.status === 'playing';
   const finished = game?.status === 'finished';
   const watching = seat === -1;
-  const myTurn = !watching && connected && playing && game.turn === seat + 1 && seats.every(person => person?.online);
+  const go = room.kind === 'go';
+  const scoring = game?.status === 'scoring';
+  const canAct = !watching && connected && seats.every(person => person?.online);
+  const myTurn = canAct && playing && game.turn === seat + 1;
+  buildBoard(go);
 
   setText($('#room-title'), room.name);
   setText($('#room-code'), `#${room.id}`);
   const handicapLevel = playing ? game.handicap : room.handicap?.level ?? 0;
-  setText($('#room-facts'), handicapLevel ? `${RULES} · ${HANDICAP_LABELS[handicapLevel]} · 不计排行` : RULES);
+  setText($('#room-facts'), go ? GO_FACTS : handicapLevel ? `${RULES} · ${HANDICAP_LABELS[handicapLevel]} · 不计排行` : RULES);
   $('#watch-badge').hidden = !watching;
   $('#watch-invite').hidden = watching;
   setText($('#invite span'), watching ? '复制观战链接' : '复制邀请');
   setText($('#spectators span'), `${room.spectatorCount} 人观战`);
   setText($('#stat-spectators'), String(room.spectatorCount));
   setText($('#stat-moves'), !game ? '—' : playing ? `第 ${game.moves + 1} 手` : `${game.moves} 手`);
-  setText($('#move-count'), `已落 ${game?.moves ?? 0} 子`);
+  setText($('#move-count'), go ? (game?.score ? goScore(game) : `黑提 ${game?.captures[0] ?? 0} 子 · 白提 ${game?.captures[1] ?? 0} 子`) : `已落 ${game?.moves ?? 0} 子`);
 
   const chip = $('#board-state');
   chip.className = `chip ${!connected ? 'alert' : playing ? 'live' : 'wait'}`;
   setText(chip.querySelector('span'), !connected ? '正在重连'
     : playing ? (watching ? `${game.turn === 1 ? '黑棋' : '白棋'}回合` : myTurn ? `${game.turn === 1 ? '黑棋' : '白棋'}回合 · 轮到你落子` : `${game.turn === 1 ? '黑棋' : '白棋'}回合 · 对方思考中`)
-    : finished ? '对局已结束' : '等待开局');
+    : scoring ? '核对死活与点数' : finished ? '对局已结束' : '等待开局');
 
-  el.board.setAttribute('aria-label', watching ? '观战棋盘，使用方向键查看落点' : '五子棋棋盘，使用方向键移动，按回车落子');
+  el.board.setAttribute('aria-label', watching ? '观战棋盘，使用方向键查看落点' : `${GAME_NAMES[room.kind]}棋盘，使用方向键移动，按回车${scoring ? '标记死子' : '落子'}`);
   el.board.dataset.preview = myTurn ? String(seat + 1) : '';
   const winning = new Set(game?.line);
+  const dead = new Set(game?.dead);
   points.forEach((point, index) => {
     const stone = game?.board[index] ?? 0;
     point.classList.toggle('occupied', stone > 0);
     point.classList.toggle('last', game?.last === index);
     point.classList.toggle('win', winning.has(index));
+    point.classList.toggle('dead', dead.has(index));
     point.firstElementChild.classList.toggle('w', stone === 2);
-    point.setAttribute('aria-label', `${point.dataset.coordinate}，${stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位'}`);
-    point.setAttribute('aria-disabled', String(!myTurn || stone > 0));
+    point.setAttribute('aria-label', `${point.dataset.coordinate}，${stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位'}${dead.has(index) ? '，死子' : ''}`);
+    point.setAttribute('aria-disabled', String(scoring ? !canAct || !stone : !myTurn || stone > 0));
   });
 
   const lowerIndex = watching ? 0 : seat;
@@ -656,10 +687,25 @@ function renderRoom(room) {
   setHTML(status, `${icon(symbol)}<div><strong>${title}</strong><p>${description}</p></div>`);
 
   const ready = Boolean(seats[seat]?.ready);
-  el.ready.hidden = playing || watching;
+  el.ready.hidden = playing || scoring || watching;
   el.ready.className = `btn btn-block ${ready ? 'btn-line' : 'btn-gold'}`;
   setText(el.ready.querySelector('span'), ready ? '取消准备' : finished && seats.every(Boolean) ? '再来一局' : '准备');
-  el.takeSeat.hidden = !watching || playing || seats.every(Boolean);
+  el.takeSeat.hidden = !watching || playing || scoring || seats.every(Boolean);
+  const actions = $('#go-actions');
+  actions.hidden = !go || watching || !(playing || scoring);
+  if (!actions.hidden) {
+    const pass = actions.querySelector('[data-action="go-pass"]');
+    pass.hidden = scoring;
+    pass.disabled = !myTurn;
+    const confirm = actions.querySelector('[data-action="go-confirm"]');
+    confirm.hidden = !scoring;
+    confirm.disabled = !canAct || game.confirmed[seat];
+    setText(confirm, game.confirmed[seat] ? '已确认，等待对方' : '确认数子');
+    const resume = actions.querySelector('[data-action="go-resume"]');
+    resume.hidden = !scoring;
+    resume.disabled = !canAct;
+    actions.querySelector('[data-action="go-resign"]').disabled = !connected;
+  }
   renderHandicap(room);
   renderUndo(room);
 
@@ -669,7 +715,7 @@ function renderRoom(room) {
 
 function renderHandicap(room) {
   const block = $('#handicap');
-  block.hidden = room.seat === -1 || room.game?.status === 'playing';
+  block.hidden = room.kind === 'go' || room.seat === -1 || room.game?.status === 'playing';
   if (block.hidden) return;
   const handicap = room.handicap;
   const mine = handicap?.giver === room.seat;
@@ -687,7 +733,7 @@ function renderHandicap(room) {
 function renderUndo(room) {
   const { game, seat } = room;
   const playing = game?.status === 'playing';
-  el.undo.hidden = seat === -1 || !playing;
+  el.undo.hidden = room.kind === 'go' || seat === -1 || !playing;
   if (!el.undo.hidden) {
     const waiting = game.undo?.color === seat + 1;
     el.undo.disabled = !connected || room.undoColor !== seat + 1;
@@ -709,7 +755,7 @@ function renderClock() {
     const left = Math.max(0, Math.ceil((game.undo.deadline - (state.serverTime + performance.now() - syncedAt)) / 1000));
     setText($('#undo-timer'), `${left} 秒后自动拒绝`);
   }
-  const show = connected && game?.status === 'playing';
+  const show = connected && state?.room?.kind === 'gomoku' && game?.status === 'playing';
   for (const seatNode of [el.upperSeat, el.lowerSeat]) {
     const clock = seatNode.querySelector('.seat-clock');
     const visible = show && Number(seatNode.dataset.index) === game.turn - 1;
@@ -800,7 +846,7 @@ function renderResult(room) {
   const key = game ? `${room.id}:${game.status}:${game.moves}:${game.reason}:${game.winner}` : `${room.id}:none`;
   const previous = lastGameKey;
   lastGameKey = key;
-  const justFinished = game?.status === 'finished' && previous !== key && previous?.startsWith(`${room.id}:playing:`);
+  const justFinished = game?.status === 'finished' && previous !== key && ['playing', 'scoring'].some(phase => previous?.startsWith(`${room.id}:${phase}:`));
   if (!justFinished) {
     if (game?.status === 'playing' && el.result.open) el.result.close();
     return;
@@ -814,11 +860,15 @@ function renderResult(room) {
   seal.className = `result-seal${draw ? ' draw' : !watching && !won ? ' lose' : ''}`;
   seal.textContent = draw ? '和' : watching || won ? '胜' : '负';
 
-  const reasons = { line: '五子连珠', timeout: '超时判负', draw: '棋盘下满', left: '对手离场' };
+  const reasons = { score: '双方确认数子', resign: '认输', line: '五子连珠', timeout: '超时判负', draw: '棋盘下满', left: '对手离场' };
   const reason = reasons[game.reason] ?? '对局结束';
   let title;
   let copy;
-  if (draw) {
+  if (room.kind === 'go') {
+    title = `${winnerColor}获胜`;
+    copy = game.reason === 'score' ? goScore(game) : game.reason === 'resign'
+      ? `${game.winner === 1 ? '白棋' : '黑棋'}认输。` : '有一位棋手离开了棋室。';
+  } else if (draw) {
     title = '和棋';
     copy = '棋盘已下满，双方不分胜负。';
   } else if (watching) {
@@ -845,7 +895,7 @@ function renderResult(room) {
 /* ---------- Render ---------- */
 
 function anyDialogOpen() {
-  return [el.dialog, el.auth, el.ranking, el.result, el.undoDialog, ddz.resultDialog, $('#history-dialog')].some(node => node.open);
+  return [el.dialog, el.auth, el.ranking, el.result, el.undoDialog, ddz.resultDialog, $('#history-dialog'), $('#prize-editor'), $('#redeem-dialog')].some(node => node.open);
 }
 
 function switchView(next, push = true) {
@@ -855,7 +905,7 @@ function switchView(next, push = true) {
   }
   view = next;
   if (push) {
-    const room = view === 'gomoku' ? state?.room : view === 'ddz' ? state?.table : null;
+    const room = view === state?.room?.kind ? state.room : view === 'ddz' ? state?.table : null;
     const url = new URL(PATHS[view], location.href);
     if (room) url.searchParams.set('room', room.id);
     if (room?.seat === -1) url.searchParams.set('view', 'watch');
@@ -869,35 +919,40 @@ function render() {
   const room = state?.room ?? null;
   const table = state?.table ?? null;
   // Sitting down anywhere (a link, a room number, quick play) brings that game forward.
-  if (room?.id && room.id !== knownRoom) view = 'gomoku';
-  if (table?.id && table.id !== knownTable) view = 'ddz';
+  const rewardView = view === 'rewards' || view === 'admin';
+  if (!rewardView) {
+    if (room?.id && room.id !== knownRoom) view = room.kind;
+    if (table?.id && table.id !== knownTable) view = 'ddz';
+  }
   knownRoom = room?.id ?? null;
   knownTable = table?.id ?? null;
   renderHeader();
 
-  const showRoom = view === 'gomoku' && room;
+  const boardLobby = view === 'gomoku' || view === 'go';
+  const showRoom = room && room.kind === view;
   const showTable = view === 'ddz' && table;
   el.hub.hidden = view !== 'hub';
-  el.lobby.hidden = view !== 'gomoku' || Boolean(room);
+  el.lobby.hidden = !boardLobby || Boolean(showRoom);
   el.roomView.hidden = !showRoom;
   el.ddzLobby.hidden = view !== 'ddz' || Boolean(table);
   el.ddzView.hidden = !showTable;
-  for (const [game, node] of [['hub', '#nav-hub'], ['gomoku', '#nav-lobby'], ['ddz', '#nav-ddz']]) {
+  for (const [game, node] of [['hub', '#nav-hub'], ['gomoku', '#nav-lobby'], ['go', '#nav-go'], ['ddz', '#nav-ddz'], ['rewards', '#nav-rewards']]) {
     if (game === view) $(node).setAttribute('aria-current', 'page');
     else $(node).removeAttribute('aria-current');
   }
-  const away = (room && view !== 'gomoku') ? room : (table && view !== 'ddz') ? table : null;
+  const away = (room && view !== room.kind) ? room : (table && view !== 'ddz') ? table : null;
   $('#elsewhere').hidden = !away;
-  if (away) setText($('#elsewhere-text'), `你还在${room ? '五子棋' : '斗地主'}「${away.name}」#${away.id}${away.seat === -1 ? '观战' : ''}`);
+  if (away) setText($('#elsewhere-text'), `你还在${room ? GAME_NAMES[room.kind] : '斗地主'}「${away.name}」#${away.id}${away.seat === -1 ? '观战' : ''}`);
 
-  const live = Boolean(state);
-  watchSideRanking(live && view === 'gomoku' && !room);
-  ddz.watchSide(live && view === 'ddz' && !table);
-  watchHubRanking(live && view === 'hub');
+  rewards.show(rewardView ? view : null, state?.me?.account);
+  const rankTarget = view === 'hub' ? ['#hub-rank', null]
+    : boardLobby && !showRoom ? ['#side-rank-list', '#side-rank-own']
+    : view === 'ddz' && !table ? ['#ddz-side-rank-list', '#ddz-side-rank-own'] : [null, null];
+  watchSideRanking(...rankTarget, state?.me?.account?.id);
 
-  renderWinRate(showRoom ? room.game : null, room?.prediction);
+  renderWinRate(showRoom && view === 'gomoku' ? room.game : null, room?.prediction);
   if (showRoom) renderRoom(room);
-  else if (view === 'gomoku') renderLobby();
+  else if (boardLobby) renderLobby();
   if (showTable) ddz.renderTable(table);
   else if (view === 'ddz') ddz.renderLobby();
   if (view === 'hub') renderHub();
@@ -939,17 +994,19 @@ const prompts = {
   leave: { title: '退出棋室？', copy: '对弈正在进行。现在退出，本局将判对方获胜。', submit: '确认退出' },
   rules: {
     title: '游戏规则',
-    copy: '<p>弈间使用自由五子棋规则，棋盘 15 × 15。</p><ul><li>双方点击「准备」后自动开局。首局随机分配黑白，原班两人续局交换黑白，换棋手后重新抽签。</li><li>黑棋先行，双方轮流在空交叉点落一子。每手限时 30 秒，超时判负。</li><li>横、竖或斜线连成五颗或更多同色棋子即获胜；棋盘下满无人连五则为和棋。</li><li>让子：开局前由让方在棋室选择「让先 / 让二子 / 让三子」，被让方固定执黑。让二子、三子会先在 H8、I9（三子再加 G9）摆好黑子，由白棋先走。修改让子会取消双方准备，重新准备即视为同意；有人离座则恢复不让。让子局不计入排行。</li><li>悔棋：自己落子后、对方落子前，可申请撤回自己的上一手，需对方同意，10 秒未回应视为拒绝，等待期间暂停计时。同意后由你重新落子并重新计时。每人每局可申请 3 次，被拒绝的同一手不能再申请。</li><li>登录智算账号后对局计入每日排行：胜 +1、负 −1、和棋不变，北京时间 00:00 重置。</li><li>棋手断线会暂停计时并保留座位 45 秒，超时未回则判对方获胜。</li></ul>'
+    copy: '<p>弈间使用自由五子棋规则，棋盘 15 × 15。</p><ul><li>双方点击「准备」后自动开局。首局随机分配黑白，原班两人续局交换黑白，换棋手后重新抽签。</li><li>黑棋先行，双方轮流在空交叉点落一子。每手限时 30 秒，超时判负。</li><li>横、竖或斜线连成五颗或更多同色棋子即获胜；棋盘下满无人连五则为和棋。</li><li>让子：开局前由让方在棋室选择「让先 / 让二子 / 让三子」，被让方固定执黑。让二子、三子会先在 H8、I9（三子再加 G9）摆好黑子，由白棋先走。修改让子会取消双方准备，重新准备即视为同意；有人离座则恢复不让。让子局不计入排行。</li><li>悔棋：自己落子后、对方落子前，可申请撤回自己的上一手，需对方同意，10 秒未回应视为拒绝，等待期间暂停计时。同意后由你重新落子并重新计时。每人每局可申请 3 次，被拒绝的同一手不能再申请。</li><li>登录智算账号后对局计入每日排行：胜 +1、负 −1、和棋不变。余额永久保留，日榜按北京时间零点更新。</li><li>棋手断线会暂停计时并保留座位 45 秒，超时未回则判对方获胜。</li></ul>'
   },
+  'go-rules': { title: '围棋规则', copy: GO_RULES },
+  'go-resign': { title: '确认认输？', copy: '认输后本局结束，对方获胜。', submit: '确认认输' },
   'ddz-create': { title: '创建牌桌', copy: '创建后你会直接入座，可以复制链接邀请牌友，人不够时请机器人补位。', label: '牌桌名称（选填）', placeholder: '例如：周五牌局', max: 20, submit: '创建并入座' },
   'ddz-leave': { title: '离开牌桌？', copy: '牌局正在进行。离开后由托管代打到本局结束，输赢照常结算。', submit: '确认离开' },
   'ddz-rules': {
     title: '斗地主规则',
-    copy: '<p>一副 54 张牌，三人一桌，每人 17 张，留 3 张底牌。牌从小到大：3 4 5 6 7 8 9 10 J Q K A 2 小王 大王。</p><ul><li>叫地主：随机一人先叫。有人叫地主后，之后没说「不叫」的人可以抢地主，最先叫的人最后还能再抢一次。每抢一次倍数 ×2，三家都不叫就重新发牌。地主拿走底牌，底牌所有人可见。</li><li>加倍：定下地主后每人选择是否加倍（×2）。农民加倍只影响自己与地主之间的结算。地主在出第一手前可以明牌（×2）。</li><li>牌型：单张、对子、三张、三带一、三带一对、顺子（5 张起，3 到 A）、连对（3 对起）、飞机（两组以上相连三张，可带同数量的单张或对子）、四带二（两单或两对，不算炸弹）、炸弹（四张相同）、王炸（大小王）。</li><li>出牌：地主先出。跟牌须同牌型、同张数且更大；炸弹压一切非炸弹，大炸弹压小炸弹，王炸最大。每打出一个炸弹或王炸，倍数 ×2。</li><li>春天：地主出完而农民一张未出；反春：农民获胜而地主只出过一手。各 ×2。</li><li>结算：每位农民的输赢 = 底分 1 × 公共倍数 × 地主加倍 × 本人加倍，单人封顶 64 分，地主输赢为两位农民之和。</li><li>叫地主和加倍限时 15 秒，出牌限时 25 秒。超时或断线自动托管，可随时取消托管。</li><li>三位真人入座、至少一人登录智算账号时计入每日积分榜；有机器人的局和人机练习不计排行。</li></ul>'
+    copy: '<p>一副 54 张牌，三人一桌，每人 17 张，留 3 张底牌。牌从小到大：3 4 5 6 7 8 9 10 J Q K A 2 小王 大王。</p><ul><li>叫地主：随机一人先叫。有人叫地主后，之后没说「不叫」的人可以抢地主，最先叫的人最后还能再抢一次。每抢一次倍数 ×2，三家都不叫就重新发牌。地主拿走底牌，底牌所有人可见。</li><li>加倍：定下地主后每人选择是否加倍（×2）。农民加倍只影响自己与地主之间的结算。地主在出第一手前可以明牌（×2）。</li><li>牌型：单张、对子、三张、三带一、三带一对、顺子（5 张起，3 到 A）、连对（3 对起）、飞机（两组以上相连三张，可带同数量的单张或对子）、四带二（两单或两对，不算炸弹）、炸弹（四张相同）、王炸（大小王）。</li><li>出牌：地主先出。跟牌须同牌型、同张数且更大；炸弹压一切非炸弹，大炸弹压小炸弹，王炸最大。每打出一个炸弹或王炸，倍数 ×2。</li><li>春天：地主出完而农民一张未出；反春：农民获胜而地主只出过一手。各 ×2。</li><li>结算：每位农民的输赢 = 底分 1 × 公共倍数 × 地主加倍 × 本人加倍，单人封顶 64 分，地主输赢为两位农民之和。</li><li>叫地主和加倍限时 15 秒，出牌限时 25 秒。超时或断线自动托管，可随时取消托管。</li><li>三位真人入座、至少一人登录智算账号时计入通用积分和每日总榜。含机器人的牌局和人机练习不计分。</li></ul>'
   },
   'hub-rules': {
     title: '游戏规则',
-    copy: '<p>弈间有两款游戏，进入对应大厅后点「游戏规则」可查看完整规则。</p><ul><li>五子棋：15 × 15 棋盘，黑棋先行，每手 30 秒，横竖斜任一方向先连成五子者胜。支持让子和悔棋。</li><li>斗地主：三人一桌，叫地主、抢地主、加倍，炸弹和王炸翻倍，先出完手牌的一方获胜。人不够时可以请机器人补位。</li><li>登录智算账号后，五子棋对局和三人真人斗地主计入每日排行，北京时间 00:00 重置。</li></ul>'
+    copy: '<p>弈间有三款游戏，进入对应大厅后点「游戏规则」可查看完整规则。</p><ul><li>五子棋：15 × 15 棋盘，黑棋先行，每手 30 秒，横竖斜任一方向先连成五子者胜。支持让子和悔棋。</li><li>围棋：19 路棋盘，黑棋先行，提子围地。双方停一手后数子，白方加 7.5 点。</li><li>斗地主：三人一桌，叫地主、抢地主、加倍，炸弹和王炸翻倍，先出完手牌的一方获胜。人不够时可以请机器人补位。</li><li>登录智算账号后，三款游戏的计分对局共用永久积分。每日总榜只统计当日对局，北京时间零点更新。兑换仅扣可用余额。</li></ul>'
   },
   invite: { title: '邀请棋友', copy: '复制下面的链接发送给好友，打开即可入座。', label: '房间邀请链接' },
   'watch-invite': { title: '邀请观战', copy: '好友打开链接后会进入观战视角。', label: '房间观战链接' }
@@ -1001,23 +1058,14 @@ function setAuthStep(step) {
 }
 
 function openAuth() {
+  $('#issuer-entry').hidden = location.origin !== 'https://wzq.zhisuanapi.cn' || window.top !== window.self;
   for (const node of [el.dialog, el.ranking, el.result]) if (node.open) node.close();
   setAuthStep('credentials');
   el.auth.showModal();
   el.authEmail.focus();
 }
 
-function setRankingGame(game) {
-  rankingGame = game;
-  for (const option of document.querySelectorAll('[data-action="rank-game"]')) option.setAttribute('aria-pressed', String(option.dataset.game === game));
-  setText($('#rank-reset'), game === 'ddz' ? '北京时间 00:00 重置 · 底分 × 倍数 · 三人真人局计分' : '北京时间 00:00 重置 · 胜 +1 负 −1 和 0');
-  $('#ranking-head').innerHTML = game === 'ddz'
-    ? '<th scope="col">排名</th><th scope="col">玩家</th><th scope="col">局数</th><th scope="col">胜</th><th scope="col">积分</th>'
-    : '<th scope="col">排名</th><th scope="col">棋手</th><th scope="col">胜</th><th scope="col">负</th><th scope="col">积分</th>';
-}
-
-function openRanking(game = view === 'ddz' ? 'ddz' : 'gomoku') {
-  setRankingGame(game);
+function openRanking() {
   for (const node of [el.dialog, el.auth, el.result, ddz.resultDialog]) if (node.open) node.close();
   el.rankingTable.hidden = true;
   el.rankingOwn.hidden = true;
@@ -1036,16 +1084,10 @@ async function refreshRanking() {
   if (rankingPending) return;
   rankingPending = true;
   try {
-    const game = rankingGame;
-    const ranking = game === 'ddz'
-      ? await fetch('/api/ddz/leaderboard', { signal: AbortSignal.timeout(7000) }).then(response => {
-        if (!response.ok) throw new Error('Ranking unavailable');
-        return response.json();
-      })
-      : await fetchRanking();
-    if (!el.ranking.open || game !== rankingGame) return;
+    const ranking = await fetchRanking();
+    if (!el.ranking.open) return;
     const { entries } = ranking;
-    const record = row => (game === 'ddz' ? `${row.games} 局 ${row.wins} 胜` : `${row.wins} 胜 ${row.losses} 负`);
+    const record = row => `${row.wins} 胜 ${row.losses} 负`;
     const slots = [entries[1], entries[0], entries[2]].map((row, index) => {
       const place = [2, 1, 3][index];
       if (!row) return `<div class="podium-slot p${place} empty-slot" aria-hidden="true"></div>`;
@@ -1057,10 +1099,10 @@ async function refreshRanking() {
     }).join('');
     setHTML(el.podium, slots);
     el.podium.hidden = !entries.length;
-    $('#ranking-rows').innerHTML = entries.slice(3).map(row => `<tr><td>${row.rank}</td><th scope="row" title="${escapeHTML(row.name)}">${escapeHTML(row.name)}</th><td>${game === 'ddz' ? row.games : row.wins}</td><td>${game === 'ddz' ? row.wins : row.losses}</td><td class="points${row.points < 0 ? ' negative' : ''}">${scoreText(row.points)}</td></tr>`).join('');
+    $('#ranking-rows').innerHTML = entries.slice(3).map(row => `<tr><td>${row.rank}</td><th scope="row" title="${escapeHTML(row.name)}">${escapeHTML(row.name)}</th><td>${row.wins}</td><td>${row.losses}</td><td class="points${row.points < 0 ? ' negative' : ''}">${scoreText(row.points)}</td></tr>`).join('');
     el.rankingTable.hidden = entries.length <= 3;
     el.rankingStatus.hidden = Boolean(entries.length);
-    if (!entries.length) el.rankingStatus.textContent = game === 'ddz' ? '今天还没有三人真人局计分，组一桌就是你的。' : '今天还没有棋手上榜，下一局就是你的。';
+    if (!entries.length) el.rankingStatus.textContent = '今天还没有玩家上榜。';
     const account = state?.me?.account;
     el.rankingOwn.hidden = !account;
     el.rankingOwn.innerHTML = ranking.you
@@ -1083,7 +1125,7 @@ async function refreshRanking() {
 async function copyInvite(watching) {
   const room = view === 'ddz' ? state?.table : state?.room;
   if (!room) return;
-  const url = new URL(view === 'ddz' ? '/ddz' : '/', location.href);
+  const url = new URL(view === 'gomoku' ? '/' : PATHS[view], location.href);
   url.searchParams.set('room', room.id);
   if (watching) url.searchParams.set('view', 'watch');
   try {
@@ -1190,7 +1232,8 @@ $('#dialog-form').addEventListener('submit', async event => {
   el.dialogError.hidden = true;
   el.dialogSubmit.disabled = true;
   const commands = {
-    create: ['create', { name: field }],
+    create: [view === 'go' ? 'go-create' : 'create', { name: field }],
+    'go-resign': ['go-resign'],
     'ddz-create': ['ddz-create', { name: field }],
     profile: ['rename', { name: field }],
     leave: ['leave'],
@@ -1221,19 +1264,15 @@ document.addEventListener('click', event => {
       switchView(button.dataset.game);
       break;
     case 'back-to-room':
-      switchView(state?.room ? 'gomoku' : 'ddz');
-      break;
-    case 'rank-game':
-      setRankingGame(button.dataset.game);
-      refreshRanking();
+      switchView(state?.room?.kind ?? 'ddz');
       break;
     case 'lobby':
-      if (room?.game?.status === 'playing' && room.seat !== -1) openDialog('leave');
+      if (room?.game && room.game.status !== 'finished' && room.seat !== -1) openDialog('leave');
       else if (room) run('leave');
       else window.scrollTo({ top: 0, behavior: 'smooth' });
       break;
     case 'rules':
-      openDialog(view === 'ddz' ? 'ddz-rules' : view === 'hub' ? 'hub-rules' : 'rules');
+      openDialog(view === 'gomoku' ? 'rules' : view === 'ddz' || view === 'go' ? `${view}-rules` : 'hub-rules');
       break;
     case 'create':
       openDialog('create');
@@ -1244,7 +1283,7 @@ document.addEventListener('click', event => {
       break;
     }
     case 'ranking':
-      openRanking(button.dataset.game);
+      openRanking();
       break;
     case 'close-ranking':
       el.ranking.close();
@@ -1289,7 +1328,18 @@ document.addEventListener('click', event => {
       if (room?.seats[room.seat] && !room.seats[room.seat].ready) run('ready', { ready: true });
       break;
     case 'quick':
-      run('quick');
+      run(view === 'go' ? 'go-quick' : 'quick');
+      break;
+    case 'go-quick':
+    case 'go-pass':
+      run(button.dataset.action);
+      break;
+    case 'go-confirm':
+    case 'go-resume':
+      run(button.dataset.action, { revision: room.game.revision });
+      break;
+    case 'go-resign':
+      openDialog('go-resign');
       break;
     case 'join':
     case 'watch':
@@ -1311,7 +1361,7 @@ document.addEventListener('click', event => {
       break;
     case 'filter':
       filter = button.dataset.filter;
-      for (const option of document.querySelectorAll('[data-filter]')) option.setAttribute('aria-pressed', String(option === button));
+      for (const option of el.lobby.querySelectorAll('[data-filter]')) option.setAttribute('aria-pressed', String(option === button));
       renderLobby();
       break;
     case 'ready':
@@ -1341,7 +1391,11 @@ document.addEventListener('click', event => {
 el.search.addEventListener('input', renderLobby);
 el.board.addEventListener('click', event => {
   const point = event.target.closest('.point');
-  if (point?.getAttribute('aria-disabled') === 'false') run('move', { index: Number(point.dataset.index) });
+  if (point?.getAttribute('aria-disabled') !== 'false') return;
+  const index = Number(point.dataset.index);
+  const room = state.room;
+  if (room.game.status === 'scoring') run('go-mark', { index, revision: room.game.revision });
+  else run(room.kind === 'go' ? 'go-move' : 'move', { index });
 });
 el.board.addEventListener('focusin', event => {
   if (!event.target.matches('.point')) return;
@@ -1351,15 +1405,16 @@ el.board.addEventListener('focusin', event => {
 });
 el.board.addEventListener('keydown', event => {
   if (!event.target.matches('.point')) return;
-  const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -SIZE, ArrowDown: SIZE };
+  const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -boardSize, ArrowDown: boardSize };
   if (!(event.key in offsets)) return;
   event.preventDefault();
-  if ((event.key === 'ArrowLeft' && boardFocus % SIZE === 0) || (event.key === 'ArrowRight' && boardFocus % SIZE === SIZE - 1)) return;
+  if ((event.key === 'ArrowLeft' && boardFocus % boardSize === 0) || (event.key === 'ArrowRight' && boardFocus % boardSize === boardSize - 1)) return;
   points[boardFocus + offsets[event.key]]?.focus();
 });
 
 /* ---------- Start ---------- */
 
+const rewards = createRewards({ $, post, escapeHTML, toast });
 const ddz = createDdz({
   $, run, toast, escapeHTML, icon, tone, initial, avatarInner, scoreText, setText, setHTML,
   state: () => state,
@@ -1370,7 +1425,8 @@ const ddz = createDdz({
 });
 window.addEventListener('popstate', () => switchView(viewFromPath(), false));
 
-buildBoard();
+decorateBoards();
+render();
 try {
   if (localStorage.getItem(BARRAGE_KEY) === 'false') el.barrageToggle.setAttribute('aria-pressed', 'false');
 } catch { /* Keep the default when storage is unavailable. */ }
@@ -1378,4 +1434,15 @@ setInterval(() => {
   renderClock();
   if (!el.ddzView.hidden) ddz.renderClock();
 }, 150);
+const signInNotice = {
+  expired: '智算登录已过期，请在智算重新登录后进入娱乐中心。',
+  unavailable: '暂时无法验证智算登录，请稍后从娱乐中心重新进入。',
+  issuer: '请从智算的「娱乐中心」进入以自动登录。'
+}[linkParams.get('signin')];
+if (typeof signInNotice === 'string') {
+  const url = new URL(location.href);
+  url.searchParams.delete('signin');
+  history.replaceState(null, '', url);
+  toast(signInNotice);
+}
 claimStoredIdentity(storage()).then(connect);

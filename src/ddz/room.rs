@@ -6,10 +6,7 @@ use std::collections::{HashSet, VecDeque};
 use serde_json::{Value, json};
 
 use super::table::{Event, Table};
-use crate::{
-    game::{Message, SYSTEM_SEAT, Store, clean_name, random_token},
-    ranking::{DdzMatch, RankedPlayer},
-};
+use crate::game::{Message, SYSTEM_SEAT, Store, clean_name, random_token};
 
 type Failure = &'static str;
 const TABLE_LIMIT: usize = 100;
@@ -36,7 +33,6 @@ pub struct DdzRoom {
     seats: [Option<Occupant>; 3],
     spectators: HashSet<String>,
     table: Option<Table>,
-    ranked: Option<DdzMatch>,
     guidance: VecDeque<Message>,
     next_message: u64,
     cheers: usize,
@@ -52,7 +48,6 @@ impl DdzRoom {
             seats: [None, None, None],
             spectators: HashSet::new(),
             table: None,
-            ranked: None,
             guidance: VecDeque::new(),
             next_message: 1,
             cheers: 0,
@@ -153,7 +148,6 @@ impl DdzRoom {
             table.journal.abandon();
         }
         self.table = None;
-        self.ranked = None;
         self.seats = [None, None, None];
         if self.spectators.is_empty() {
             self.guidance.clear();
@@ -235,7 +229,7 @@ impl Store {
             "seat": seat.map_or(-1, |seat| seat as i8),
             "seats": seats,
             "game": room.table.as_ref().map(|table| table.view(seat)),
-            "ranked": room.ranked.is_some(),
+            "ranked": room.table.as_ref().is_some_and(|table| !table.journal.ranked_players.is_empty()),
             "guidance": room.guidance,
             "spectatorCount": room.spectators.iter().filter(|key| self.online(key)).count(),
         }))
@@ -258,23 +252,8 @@ impl Store {
         if !ready {
             return;
         }
-        let players = room.seats.each_ref().map(|seat| match seat {
-            Some(Occupant::Human(key)) => {
-                self.profile(&self.players[key])
-                    .map(|profile| RankedPlayer {
-                        id: profile.id,
-                        name: clean_name(Some(&profile.username), 32),
-                    })
-            }
-            _ => None,
-        });
-        // Deals with bots stay off the daily ranking.
         let all_human = room.humans().count() == 3;
         let match_id = random_token(16);
-        let ranked = (all_human && players.iter().any(Option::is_some)).then(|| DdzMatch {
-            id: match_id.clone(),
-            players,
-        });
         let mode = if room.practice {
             "人机练习"
         } else if all_human {
@@ -282,7 +261,7 @@ impl Store {
         } else {
             "人机混合局"
         };
-        let journal = crate::history::Journal::start(
+        let mut journal = crate::history::Journal::start(
             self.archive.as_ref(),
             &match_id,
             "ddz",
@@ -290,6 +269,12 @@ impl Store {
             self.seat_names(index).to_vec(),
             mode,
         );
+        if all_human && !room.practice {
+            journal.rank(room.seats.each_ref().map(|seat| match seat {
+                Some(Occupant::Human(key)) => self.ranked_player(key),
+                _ => None,
+            }));
+        }
         let humans: Vec<String> = room.humans().cloned().collect();
         let now = self.now();
         for key in &humans {
@@ -299,7 +284,6 @@ impl Store {
         let mut table = Table::new(now);
         table.journal = journal;
         room.table = Some(table);
-        room.ranked = ranked;
     }
 
     /// Bots, 托管 and the clock. Returns whether anything changed.
@@ -367,13 +351,6 @@ impl Store {
                         None => "",
                     };
                     room.announce(format!("{side}{spring}本局 {multiplier} 倍。"));
-                    let winners = [0, 1, 2].map(|s| (s == landlord) == outcome.landlord_won);
-                    if let Some(game) = room.ranked.take()
-                        && let Some(results) = &self.ddz_results
-                        && results.send(game.finish(outcome.deltas, winners)).is_err()
-                    {
-                        eprintln!("dou dizhu result writer stopped");
-                    }
                     if let Some(Occupant::Bot(name)) = &room.seats[outcome.winner] {
                         let cheer = BOT_CHEERS[room.cheers % BOT_CHEERS.len()];
                         let (name, seat) = (name.clone(), outcome.winner as i8);
@@ -644,8 +621,7 @@ mod tests {
     use crate::game::Profile;
 
     fn store() -> Store {
-        let (scores, _) = tokio::sync::mpsc::unbounded_channel();
-        Store::new(scores)
+        Store::new()
     }
 
     fn guest(store: &mut Store) -> String {
@@ -700,20 +676,20 @@ mod tests {
 
     #[test]
     fn three_humans_rank_and_leavers_are_played_by_trustee() {
-        let (scores, _) = tokio::sync::mpsc::unbounded_channel();
-        let mut store = Store::new(scores);
-        let (ddz, mut results) = tokio::sync::mpsc::unbounded_channel();
-        store.attach_ddz_results(ddz);
+        let mut store = Store::new();
         let players: Vec<String> = (0..3).map(|_| guest(&mut store)).collect();
-        store.establish_account(
-            &players[0],
-            None,
-            Profile {
-                id: 7,
-                username: "牌友 7".into(),
-                avatar: String::new(),
-            },
-        );
+        store
+            .establish_account(
+                Some(&players[0]),
+                None,
+                Profile {
+                    id: 7,
+                    username: "牌友 7".into(),
+                    avatar: String::new(),
+                    admin: false,
+                },
+            )
+            .unwrap();
         for token in &players {
             act(&mut store, token, json!({"action": "ddz-quick"})).unwrap();
         }
@@ -726,7 +702,18 @@ mod tests {
         for token in &players {
             act(&mut store, token, json!({"action": "ready", "ready": true})).unwrap();
         }
-        assert!(store.tables[index].ranked.is_some());
+        assert_eq!(
+            store.tables[index]
+                .table
+                .as_ref()
+                .unwrap()
+                .journal
+                .ranked_players[0]
+                .as_ref()
+                .unwrap()
+                .id,
+            7
+        );
         // Everyone else may not act out of turn, and a gomoku room is off limits.
         assert!(
             act(
@@ -746,8 +733,14 @@ mod tests {
             now += 100;
             store.tick_tables(now);
         }
-        let result = results.try_recv().expect("ranked deal reported");
-        drop(result);
+        assert!(
+            store.tables[index]
+                .table
+                .as_ref()
+                .unwrap()
+                .outcome
+                .is_some()
+        );
         assert!(
             store.tables[index].seats[1].is_none(),
             "the leaver's seat opens after the deal"
