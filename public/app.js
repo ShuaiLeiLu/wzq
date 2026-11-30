@@ -524,6 +524,7 @@ function renderSeat(node, room, index, isSelf) {
 }
 
 function renderWinRate(game, forecast) {
+  $('#win-rate').hidden = !game;
   const trend = $('#odds-history');
   const history = game?.blackWinHistory ?? [];
   const trendKey = JSON.stringify(history);
@@ -551,7 +552,7 @@ function renderWinRate(game, forecast) {
   setText($('#odds-title'), game?.status === 'finished' ? '最终结果' : '实时胜率预测');
   if (!game) {
     setText($('#odds-source'), '');
-    setText(values, '双方准备后显示黑胜、和棋和白胜概率');
+    setText(values, '');
     return;
   }
   function show([draw, black, white]) {
@@ -904,6 +905,10 @@ function render() {
 
   const shown = showRoom ? room : showTable ? table : null;
   const id = shown?.id ?? null;
+  $('#room-history').hidden = !showRoom || !room.game;
+  $('#ddz-history').hidden = !showTable || !table.game;
+  const historyDialog = $('#history-dialog');
+  if (historyDialog.open && (!shown?.game || historyDialog.dataset.room !== id)) historyDialog.close();
   if (!requestedRoom && (id || visibleRoom)) syncURL(id, shown?.seat === -1);
   if (!room) {
     delete el.chatLog.dataset.room;
@@ -1233,9 +1238,11 @@ document.addEventListener('click', event => {
     case 'create':
       openDialog('create');
       break;
-    case 'history':
-      openHistory(view, state?.room?.id || state?.table?.id);
+    case 'history': {
+      const current = view === 'ddz' ? state?.table : state?.room;
+      if (current?.game) openHistory(view, current.id, current.name);
       break;
+    }
     case 'ranking':
       openRanking(button.dataset.game);
       break;

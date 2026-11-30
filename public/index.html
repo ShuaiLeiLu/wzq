@@ -56,7 +56,6 @@
         <button class="nav-link" id="nav-lobby" type="button" data-action="game" data-game="gomoku"><svg class="icon"><use href="#i-grid"/></svg><span>五子棋</span></button>
         <button class="nav-link" id="nav-ddz" type="button" data-action="game" data-game="ddz"><svg class="icon"><use href="#i-cards"/></svg><span>斗地主</span></button>
         <button class="nav-link" type="button" data-action="ranking" aria-haspopup="dialog"><svg class="icon"><use href="#i-trophy"/></svg><span>今日排行</span></button>
-        <button class="nav-link" type="button" data-action="history" aria-haspopup="dialog">对局记录</button>
         <button class="nav-link" type="button" data-action="rules" aria-haspopup="dialog"><svg class="icon"><use href="#i-book"/></svg><span>游戏规则</span></button>
       </nav>
       <div class="topbar-end">
@@ -107,7 +106,7 @@
           <div class="game-art" aria-hidden="true"><div class="wood"><div class="wood-lines"></div><i class="mini-stone b" style="left:43.75%;top:50%"></i><i class="mini-stone w" style="left:50%;top:43.75%"></i><i class="mini-stone b" style="left:56.25%;top:56.25%"></i><i class="mini-stone w last" style="left:43.75%;top:37.5%"></i></div></div>
           <div class="game-main">
             <div class="game-title"><h2>五子棋</h2><span class="chip live" id="hub-gomoku-chip"><i></i><span>—</span></span></div>
-            <p>先连五子者胜，每手 30 秒。支持让子、悔棋，棋盘上方可看实时胜率预测。</p>
+            <p>先连五子者胜，每手 30 秒。支持让子、悔棋和好友观战。</p>
             <div class="game-actions">
               <button class="btn btn-gold" type="button" data-action="game" data-game="gomoku">进入五子棋大厅<svg class="icon"><use href="#i-next"/></svg></button>
               <button class="btn btn-line" type="button" data-action="quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
@@ -159,7 +158,7 @@
         <div class="hero-copy">
           <span class="eyebrow"><i></i>实时对弈 · 好友邀约 · 观战弹幕</span>
           <h1 id="hero-title">黑白之间<br><em>自有乾坤</em></h1>
-          <p class="hero-lead">进入棋室，双方准备后开局。每手 30 秒，先连五子者胜。对弈或观战时，都能在棋盘上方查看实时胜率预测。</p>
+          <p class="hero-lead">进入棋室，双方准备后开局。每手 30 秒，先连五子者胜。邀请好友对弈，也可以入场观战。</p>
           <div class="hero-actions">
             <button class="btn btn-gold btn-xl" type="button" data-action="quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
             <button class="btn btn-line btn-xl" type="button" data-action="create" data-network disabled><svg class="icon"><use href="#i-plus"/></svg>创建房间</button>
@@ -385,11 +384,12 @@
           <div class="table-bar">
             <span class="chip" id="board-state"><i></i><span>等待开局</span></span>
             <span class="table-note" id="move-count">已落 0 子</span>
+            <button class="pill-toggle" id="room-history" type="button" data-action="history" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>对局记录</button>
             <button class="pill-toggle" id="barrage-toggle" type="button" data-action="barrage" aria-pressed="true"><svg class="icon"><use href="#i-barrage"/></svg>弹幕</button>
             <button class="pill-toggle chat-jump" id="chat-jump" type="button" data-action="chat"><svg class="icon"><use href="#i-message"/></svg><span>对话</span></button>
           </div>
-          <div class="win-rate" id="win-rate">
-            <div class="odds-labels"><span><strong id="odds-title">实时胜率预测</strong> <small id="odds-source"></small></span><span id="odds-values" role="status" aria-atomic="true">双方准备后显示黑胜、和棋和白胜概率</span></div>
+          <div class="win-rate" id="win-rate" hidden>
+            <div class="odds-labels"><span><strong id="odds-title">实时胜率预测</strong> <small id="odds-source"></small></span><span id="odds-values" role="status" aria-atomic="true"></span></div>
             <div id="odds-bar" aria-hidden="true" hidden></div>
             <details id="odds-details" hidden>
               <summary>局面分析</summary>
@@ -457,6 +457,7 @@
             <button class="pill-toggle" id="ddz-sound-toggle" type="button" data-action="ddz-sound" aria-pressed="true"><svg class="icon"><use href="#i-sound"/></svg>音效</button>
             <button class="pill-toggle" id="ddz-voice-toggle" type="button" data-action="ddz-voice" aria-pressed="true"><svg class="icon"><use href="#i-voice"/></svg>语音</button>
             <button class="pill-toggle" id="ddz-counter-toggle" type="button" data-action="ddz-counter" aria-pressed="true"><svg class="icon"><use href="#i-cards"/></svg>记牌器</button>
+            <button class="pill-toggle" id="ddz-history" type="button" data-action="history" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>对局记录</button>
             <button class="pill-toggle" id="ddz-barrage-toggle" type="button" data-action="ddz-barrage" aria-pressed="true"><svg class="icon"><use href="#i-barrage"/></svg>弹幕</button>
             <button class="pill-toggle chat-jump" type="button" data-action="ddz-chat"><svg class="icon"><use href="#i-message"/></svg><span id="ddz-chat-jump">对话</span></button>
           </div>
@@ -554,22 +555,33 @@
     </div>
   </dialog>
 
-  <dialog id="history-dialog" class="modal modal-rank" aria-labelledby="history-title">
-    <div class="modal-body">
-      <div class="modal-head"><h2 id="history-title">对局记录</h2><button class="icon-btn" type="button" id="history-close" aria-label="关闭对局记录"><svg class="icon"><use href="#i-close"/></svg></button></div>
-      <form id="history-filter" class="history-filter">
+  <dialog id="history-dialog" class="modal history-dialog" aria-labelledby="history-title">
+    <header class="history-head">
+      <span class="history-mark" aria-hidden="true"><svg class="icon"><use href="#i-book"/></svg></span>
+      <div><h2 id="history-title" tabindex="-1" autofocus>对局记录</h2><p id="history-context"></p></div>
+      <button class="icon-btn" type="button" id="history-close" aria-label="关闭对局记录"><svg class="icon"><use href="#i-close"/></svg></button>
+    </header>
+    <div class="history-body">
+      <div class="history-tools">
+        <h3 id="history-list-title">房间对局</h3>
+        <button id="history-back" class="text-link" type="button" hidden><svg class="icon"><use href="#i-back"/></svg>返回列表</button>
+        <button id="history-toggle" class="history-tool" type="button" aria-controls="history-filter" aria-expanded="false"><svg class="icon"><use href="#i-search"/></svg>筛选</button>
+        <button id="history-refresh" class="history-tool" type="button"><svg class="icon"><use href="#i-undo"/></svg>刷新</button>
+      </div>
+      <form id="history-filter" class="history-filter" hidden>
         <label>游戏<select name="game"><option value="">全部游戏</option><option value="gomoku">五子棋</option><option value="ddz">斗地主</option></select></label>
         <label>房号<input name="room" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="全部房间"></label>
         <label>日期（北京时间）<input type="date" name="day"></label>
-        <button class="btn btn-gold" type="submit">查询</button>
+        <button class="btn btn-ink" type="submit">查询</button>
       </form>
-      <p id="history-status" class="rank-status" role="status"></p>
+      <div class="history-state" id="history-state" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>
+        <div role="status"><strong id="history-status"></strong><p id="history-hint"></p></div>
+      </div>
       <div id="history-content"></div>
-      <div class="history-controls">
-        <button id="history-back" class="btn btn-line" type="button" hidden>返回列表</button>
-        <button id="history-prev" class="btn btn-line" type="button" hidden>上一页</button>
-        <button id="history-next" class="btn btn-line" type="button" hidden>下一页</button>
-        <button id="history-refresh" class="btn btn-line" type="button">刷新</button>
+      <div class="history-pages">
+        <button id="history-prev" class="history-tool" type="button" hidden>上一页</button>
+        <button id="history-next" class="history-tool" type="button" hidden>下一页</button>
       </div>
     </div>
   </dialog>

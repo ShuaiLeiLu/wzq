@@ -1,7 +1,11 @@
 const dialog = document.querySelector('#history-dialog');
 const form = document.querySelector('#history-filter');
 const content = document.querySelector('#history-content');
+const stateBox = document.querySelector('#history-state');
 const status = document.querySelector('#history-status');
+const hint = document.querySelector('#history-hint');
+const toggle = document.querySelector('#history-toggle');
+const listTitle = document.querySelector('#history-list-title');
 const back = document.querySelector('#history-back');
 const prev = document.querySelector('#history-prev');
 const next = document.querySelector('#history-next');
@@ -20,8 +24,29 @@ function element(tag, text, className) {
   return node;
 }
 
-function heading(match) {
-  return [gameName(match.game), match.room && '房间 ' + match.room, match.result || stateNames[match.status]].filter(Boolean).join(' · ');
+function showStatus(title = '', message = '') {
+  stateBox.hidden = !title;
+  status.textContent = title;
+  hint.textContent = message;
+}
+
+function matchInfo(match) {
+  const info = element('span', '', 'history-meta');
+  const items = [match.day, match.started ? clock.format(match.started) : '',
+    match.game !== dialog.dataset.game && gameName(match.game),
+    match.room && match.room !== dialog.dataset.room && '房间 ' + match.room, match.mode];
+  for (const item of items.filter(Boolean)) info.append(element('span', item));
+  return info;
+}
+
+function matchTitle(match) {
+  return match.players.filter(Boolean).join(' / ') || gameName(match.game) + '对局';
+}
+
+function matchResult(match) {
+  const result = element('span', match.result || stateNames[match.status], 'history-result');
+  if (match.status === 'active') result.classList.add('active');
+  return result;
 }
 
 function eventText(event, match) {
@@ -44,25 +69,28 @@ function eventText(event, match) {
 }
 
 function detail(match) {
-  content.append(element('h3', heading(match)));
-  content.append(element('p', [match.day, match.started && clock.format(match.started), match.mode, match.players.join(' / ')].filter(Boolean).join(' · ')));
-  content.append(element('small', '对局编号 ' + match.id));
-  if (match.status === 'legacy') content.append(element('p', '旧版只保存了计分日期和编号。'));
+  const head = element('div', '', 'history-detail-head');
+  head.append(element('h3', matchTitle(match)), matchResult(match), matchInfo(match));
+  content.append(head);
+  if (match.status === 'legacy') content.append(element('p', '旧版只保存了计分日期和编号。', 'history-legacy'));
   for (const event of match.events) {
     const line = element('div', '', 'history-event');
-    line.append(element('time', clock.format(event.at_ms)), document.createTextNode(eventText(event, match)));
+    line.append(element('time', clock.format(event.at_ms)), element('span', eventText(event, match)));
     content.append(line);
   }
+  content.append(element('small', '对局编号 ' + match.id, 'history-id'));
 }
 
 function list(data) {
   cursor = data.next;
   next.hidden = !cursor;
-  if (!data.matches.length) status.textContent = '没有找到符合条件的对局。';
+  if (!data.matches.length) showStatus('暂无符合条件的对局', '可以调整筛选条件，或稍后刷新。');
   for (const match of data.matches) {
     const row = element('button', '', 'history-row');
     row.type = 'button';
-    row.append(element('strong', heading(match)), element('small', [match.day, match.started && clock.format(match.started), match.players.join(' / '), match.mode].filter(Boolean).join(' · ')));
+    const summary = element('span', '', 'history-summary');
+    summary.append(element('strong', matchTitle(match)), matchInfo(match));
+    row.append(summary, matchResult(match));
     row.addEventListener('click', () => { matchId = match.id; load(); });
     content.append(row);
   }
@@ -75,8 +103,10 @@ async function load() {
   back.hidden = !matchId;
   prev.hidden = Boolean(matchId) || pages.length < 2;
   next.hidden = true;
-  form.hidden = Boolean(matchId);
-  status.textContent = '正在读取对局记录…';
+  listTitle.hidden = Boolean(matchId);
+  toggle.hidden = Boolean(matchId);
+  form.hidden = Boolean(matchId) || toggle.getAttribute('aria-expanded') !== 'true';
+  showStatus('正在读取记录…');
   content.replaceChildren();
   const params = new URLSearchParams(filters);
   if (pages.at(-1)) params.set('before', pages.at(-1));
@@ -86,10 +116,10 @@ async function load() {
     if (!response.ok) throw new Error('读取失败');
     const data = await response.json();
     if (request !== current || !dialog.open) return;
-    status.textContent = '';
+    showStatus();
     if (matchId) detail(data); else list(data);
   } catch {
-    if (!current.signal.aborted) status.textContent = '暂时无法读取对局记录，可点击刷新重试。';
+    if (!current.signal.aborted) showStatus('记录暂时无法加载', '请稍后点击刷新，重新读取记录。');
   }
 }
 
@@ -100,15 +130,28 @@ function search() {
   load();
 }
 
-export function openHistory(game, room) {
+export function openHistory(game, room, name) {
   form.reset();
   form.elements.room.value = room || '';
   form.elements.game.value = ['ddz','gomoku'].includes(game) ? game : '';
+  dialog.dataset.room = room;
+  dialog.dataset.game = game;
+  document.querySelector('#history-context').textContent = [gameName(game), name, '#' + room].filter(Boolean).join(' · ');
+  listTitle.textContent = '房间对局';
+  toggle.setAttribute('aria-expanded', 'false');
   dialog.showModal();
   search();
 }
 
-form.addEventListener('submit', event => { event.preventDefault(); search(); });
+toggle.addEventListener('click', () => {
+  form.hidden = !form.hidden;
+  toggle.setAttribute('aria-expanded', String(!form.hidden));
+});
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  listTitle.textContent = '查询结果';
+  search();
+});
 prev.addEventListener('click', () => { pages.pop(); load(); });
 next.addEventListener('click', () => { if (cursor) { pages.push(cursor); load(); } });
 back.addEventListener('click', () => { matchId = null; load(); });
