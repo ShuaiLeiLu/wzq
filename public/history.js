@@ -1,3 +1,5 @@
+import { JUNQI_REASONS, junqiCoordinate } from './junqi.js';
+import { XIANGQI_PIECES, XIANGQI_REASONS, xiangqiCoordinate } from './xiangqi.js';
 import { goCoordinate } from './go.js';
 
 const dialog = document.querySelector('#history-dialog');
@@ -12,7 +14,7 @@ const back = document.querySelector('#history-back');
 const prev = document.querySelector('#history-prev');
 const next = document.querySelector('#history-next');
 const clock = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-const gameName = game => ({ ddz: '斗地主', go: '围棋', gomoku: '五子棋' })[game];
+const gameName = game => ({ ddz: '斗地主', go: '围棋', xiangqi: '象棋', junqi: '军棋', gomoku: '五子棋' })[game];
 const stateNames = { active: '进行中', interrupted: '已中止', finished: '已结束', legacy: '旧版计分记录' };
 const ranks = ['3','4','5','6','7','8','9','10','J','Q','K','A','2'];
 const cardName = card => card >= 52 ? ['小王','大王'][card - 52] : '♠♥♣♦'[card % 4] + ranks[Math.floor(card / 4)];
@@ -54,15 +56,23 @@ function matchResult(match) {
 function eventText(event, match) {
   const d = event.detail || {};
   const player = event.seat == null ? '' : match.players[event.seat];
-  const color = player && match.game !== 'ddz' ? ['黑棋','白棋'][event.seat] : '';
+  const color = player && match.game !== 'ddz' ? (match.game === 'junqi' ? ['红方','蓝方'] : match.game === 'xiangqi' ? ['红方','黑方'] : ['黑棋','白棋'])[event.seat] : '';
   const parts = [color, player, event.action];
   if (d.message) parts.push(d.message);
   if (Number.isInteger(d.index)) parts.push(match.game === 'go' ? goCoordinate(d.index) : square(d.index));
+  if (match.game === 'xiangqi' && Number.isInteger(d.from) && Number.isInteger(d.to)) {
+    parts.push(`${XIANGQI_PIECES[d.piece] ?? ''} ${xiangqiCoordinate(d.from)} → ${xiangqiCoordinate(d.to)}`);
+    if (d.taken) parts.push(`吃 ${XIANGQI_PIECES[d.taken]}`);
+    if (d.check) parts.push('将军');
+  }
+  if (match.game === 'junqi' && Number.isInteger(d.from) && Number.isInteger(d.to)) {
+    parts.push(`${junqiCoordinate(d.from)} → ${junqiCoordinate(d.to)}`);
+  }
   if (d.captured?.length) parts.push('提子 ' + d.captured.map(goCoordinate).join('、'));
   if (d.score) parts.push(`黑 ${d.score[0]} 点，白 ${d.score[1]} 点（含贴点）`);
   if (d.cards) parts.push(d.cards.map(cardName).join(' '));
   if (Number.isInteger(d.left)) parts.push('剩 ' + d.left + ' 张');
-  if (d.reason) parts.push(({ score:'数子', resign:'认输', line:'五子连线', timeout:'落子超时', left:'棋手离开', draw:'棋盘已满' })[d.reason]);
+  if (d.reason) parts.push(match.game === 'junqi' ? JUNQI_REASONS[d.reason] : match.game === 'xiangqi' ? XIANGQI_REASONS[d.reason] : ({ score:'数子', resign:'认输', line:'五子连线', timeout:'落子超时', left:'棋手离开', draw:'棋盘已满' })[d.reason]);
   if (d.line?.length) parts.push(d.line.map(square).join('、'));
   if (Number.isInteger(d.winnerSeat)) parts.push(match.players[d.winnerSeat] + ' 先出完手牌');
   if (d.multiplier) parts.push(d.multiplier + ' 倍');

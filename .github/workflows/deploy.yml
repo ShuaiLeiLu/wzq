@@ -28,6 +28,8 @@ jobs:
           node --check public/rewards.js
           node --test tests/winrate.test.cjs
           node --check public/go.js
+          node --check public/junqi.js
+          node --check public/xiangqi.js
           node --check public/ddz.js
           node --check public/ddz-fx.js
           node --check public/history.js

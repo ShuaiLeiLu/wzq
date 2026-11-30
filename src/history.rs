@@ -272,7 +272,7 @@ pub(crate) async fn list(
     if filter
         .game
         .as_deref()
-        .is_some_and(|g| !matches!(g, "gomoku" | "go" | "ddz"))
+        .is_some_and(|g| !matches!(g, "gomoku" | "go" | "xiangqi" | "junqi" | "ddz"))
         || filter
             .room
             .as_deref()

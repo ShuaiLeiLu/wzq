@@ -1,11 +1,13 @@
 import { GO_COLUMNS, GO_SIZE, GO_FACTS, GO_RULES, goCoordinate, goMessage, goScore } from './go.js';
+import { JUNQI_FACTS, JUNQI_REASONS, JUNQI_RULES, createJunqiBoard, drawJunqiGrid, junqiArt, junqiColor, junqiCoordinate, junqiMessage } from './junqi.js';
 import { createRewards } from './rewards.js';
+import { XIANGQI_FACTS, XIANGQI_REASONS, XIANGQI_RULES, createXiangqiBoard, xiangqiArt, xiangqiColor, xiangqiCoordinate, xiangqiGrid, xiangqiMessage } from './xiangqi.js';
 import { createDdz } from './ddz.js';
 import { openHistory } from './history.js';
 
 const $ = selector => document.querySelector(selector);
-const PATHS = { hub: '/', gomoku: '/wzq', go: '/go', ddz: '/ddz', rewards: '/rewards', admin: '/admin' };
-const GAME_NAMES = { gomoku: '五子棋', go: '围棋', ddz: '斗地主' };
+const PATHS = { hub: '/', gomoku: '/wzq', go: '/go', xiangqi: '/xiangqi', junqi: '/junqi', ddz: '/ddz', rewards: '/rewards', admin: '/admin' };
+const GAME_NAMES = { gomoku: '五子棋', go: '围棋', xiangqi: '象棋', junqi: '军棋', ddz: '斗地主' };
 
 const TURN_MS = 30_000;
 const SIZE = 15;
@@ -53,7 +55,6 @@ const el = {
   rankingRetry: $('#ranking-retry'),
   podium: $('#podium'),
   result: $('#result-dialog'),
-  navLobby: $('#nav-lobby'),
   hub: $('#hub'),
   ddzLobby: $('#ddz-lobby'),
   ddzView: $('#ddz-view')
@@ -69,6 +70,7 @@ let visibleRoom = null;
 let renderedRooms = '';
 let filter = 'all';
 let boardSize = 0;
+let boardKind;
 let boardFocus = 0;
 let dialogAction = null;
 let authBusy = false;
@@ -306,6 +308,8 @@ function renderHeader() {
 /* ---------- Lobby ---------- */
 
 function roomThumb(room) {
+  if (room.kind === 'junqi') return `<div class="room-thumb" aria-hidden="true">${junqiArt()}</div>`;
+  if (room.kind === 'xiangqi') return `<div class="room-thumb" aria-hidden="true">${xiangqiArt()}</div>`;
   const stones = [];
   if (room.count >= 1) stones.push([7, 7, 'b']);
   if (room.count === 2) stones.push([8, 6, 'w']);
@@ -331,7 +335,7 @@ function roomCard(room) {
     <div class="room-main">
       <div class="room-title"><h3 title="${escapeHTML(room.name)}">${escapeHTML(room.name)}</h3><span class="room-no">#${room.id}</span><span class="chip ${chipTone}"><i></i>${status}</span></div>
       <div class="room-seats"><span>${seats}${room.count} / 2 入座</span><span class="vacant">${note}</span></div>
-      <div class="room-foot"><span>${room.kind === 'go' ? '19 路 · 白方加 7.5 点' : '15 × 15 · 每手 30 秒'}</span><div class="room-actions">${watch}${join}</div></div>
+      <div class="room-foot"><span>${room.kind === 'junqi' ? '12 × 5 · 双人暗棋' : room.kind === 'xiangqi' ? '9 × 10 · 红方先行' : room.kind === 'go' ? '19 路 · 白方加 7.5 点' : '15 × 15 · 每手 30 秒'}</span><div class="room-actions">${watch}${join}</div></div>
     </div>
   </article>`;
 }
@@ -416,46 +420,54 @@ function watchSideRanking(list, own, accountId) {
 
 function renderHub() {
   if (!state) return;
-  const rooms = state.rooms.filter(room => room.kind === 'gomoku');
-  const goRooms = state.rooms.filter(room => room.kind === 'go');
-  const goPlaying = goRooms.filter(room => room.playing).length;
   const tables = state.tables;
-  const gomokuPlaying = rooms.filter(room => room.playing).length;
   const ddzPlaying = tables.filter(room => room.playing).length;
   setText($('#hub-stat-online'), String(state.online));
-  setText($('#hub-stat-playing'), String(gomokuPlaying + goPlaying + ddzPlaying));
-  const gomokuOpen = rooms.filter(room => room.joinable).length;
+  setText($('#hub-stat-playing'), String(state.rooms.filter(room => room.playing).length + ddzPlaying));
   const ddzWaiting = tables.filter(room => room.joinable && room.humans > 0).length;
-  setText($('#hub-go-chip span'), goPlaying ? `${goPlaying} 局对弈中` : `${goRooms.filter(room => room.joinable).length} 间可入座`);
-  setText($('#hub-gomoku-chip span'), gomokuPlaying ? `${gomokuPlaying} 局对弈中` : `${gomokuOpen} 间可入座`);
+  for (const kind of ['gomoku', 'go', 'xiangqi', 'junqi']) {
+    const rooms = state.rooms.filter(room => room.kind === kind);
+    const playing = rooms.filter(room => room.playing).length;
+    setText($(`#hub-${kind}-chip span`), playing ? `${playing} 局对弈中` : `${rooms.filter(room => room.joinable).length} 间可入座`);
+  }
   setText($('#hub-ddz-chip span'), ddzPlaying ? `${ddzPlaying} 桌对局中` : ddzWaiting ? `${ddzWaiting} 桌等人` : '机器人随时补位');
 }
 
 /* ---------- Board ---------- */
 
-function buildBoard(go) {
-  const size = go ? GO_SIZE : SIZE;
-  if (boardSize === size) return;
+function buildBoard(kind) {
+  if (boardKind === kind) return;
+  boardKind = kind;
+  const go = kind === 'go';
+  const isXiangqi = kind === 'xiangqi';
+  const isJunqi = kind === 'junqi';
+  const size = isJunqi ? 5 : isXiangqi ? 9 : go ? GO_SIZE : SIZE;
+  const rows = isJunqi ? 12 : isXiangqi ? 10 : size;
   boardSize = size;
-  boardFocus = Math.floor(size * size / 2);
+  boardFocus = Math.floor(rows / 2) * size + Math.floor(size / 2);
   points.length = 0;
-  const columns = go ? [...GO_COLUMNS] : COLUMNS;
+  const columns = go ? [...GO_COLUMNS] : COLUMNS.slice(0, size);
   const wood = el.board.closest('.board-wood');
   wood.classList.toggle('go-board', go);
+  wood.classList.toggle('xiangqi-board', isXiangqi);
+  wood.classList.toggle('junqi-board', isJunqi);
+  const lines = wood.querySelector('.wood-lines');
+  if (isJunqi) drawJunqiGrid(lines);
+  else lines.innerHTML = isXiangqi ? xiangqiGrid() : '';
   $('#coords-top').innerHTML = columns.map(column => `<span>${column}</span>`).join('');
-  $('#coords-left').innerHTML = columns.map((_, i) => `<span>${go ? size - i : i + 1}</span>`).join('');
+  $('#coords-left').innerHTML = Array.from({ length: rows }, (_, i) => `<span>${isXiangqi ? 9 - i : go ? size - i : i + 1}</span>`).join('');
   const fragment = document.createDocumentFragment();
   const stars = [3, 9, 15];
-  for (let index = 0; index < size * size; index++) {
+  for (let index = 0; index < size * rows; index++) {
     const point = document.createElement('button');
     point.type = 'button';
     point.className = 'point';
     const col = index % size, row = Math.floor(index / size);
     if (go && stars.includes(col) && stars.includes(row)) point.classList.add('star');
     point.dataset.index = index;
-    point.dataset.coordinate = go ? goCoordinate(index) : `${columns[col]}${row + 1}`;
+    point.dataset.coordinate = isJunqi ? junqiCoordinate(index) : isXiangqi ? xiangqiCoordinate(index) : go ? goCoordinate(index) : `${columns[col]}${row + 1}`;
     point.tabIndex = index === boardFocus ? 0 : -1;
-    point.innerHTML = '<span class="disc"></span>';
+    point.innerHTML = isJunqi ? '<span class="junqi-piece"></span>' : isXiangqi ? '<span class="xiangqi-piece"></span>' : '<span class="disc"></span>';
     points.push(point);
     fragment.append(point);
   }
@@ -463,6 +475,8 @@ function buildBoard(go) {
 }
 
 function decorateBoards() {
+  for (const art of document.querySelectorAll('[data-junqi-art]')) art.innerHTML = junqiArt();
+  for (const art of document.querySelectorAll('[data-xiangqi-art]')) art.innerHTML = xiangqiArt();
   const goStones = [[3,3],[15,15],[16,3],[3,15],[14,3],[16,5],[15,5],[16,6],[14,6],[15,7],[10,3],[5,15],[5,16],[6,15]];
   for (const board of document.querySelectorAll('.go-art-board')) {
     board.insertAdjacentHTML('beforeend', goStones.map(([x, y], i) =>
@@ -479,6 +493,14 @@ function decorateBoards() {
 
 function matchMessage(room) {
   const { game, seats, seat } = room;
+  if (room.kind === 'junqi' && connected) {
+    const message = junqiMessage(room);
+    if (message) return message;
+  }
+  if (room.kind === 'xiangqi' && connected) {
+    const message = xiangqiMessage(room);
+    if (message) return message;
+  }
   if (room.kind === 'go' && connected) {
     if (game && game.status !== 'finished' && !seats.every(person => person?.online)) {
       return ['clock', '棋手正在重连', '棋室保留座位 45 秒，双方恢复连接后继续。'];
@@ -528,17 +550,18 @@ function renderSeat(node, room, index, isSelf) {
   const person = seats[index];
   const playing = game?.status === 'playing';
   const active = Boolean(person?.online && (playing ? game.turn === index + 1 : person.ready));
-  const label = !person ? '空座' : !person.online ? '重连中' : game?.status === 'scoring' ? (game.confirmed[index] ? '已确认' : '数子中') : playing ? (game.turn === index + 1 ? '落子中' : '等待') : person.ready ? '已准备' : '未准备';
-  const color = playing || (game && !room.handicap) ? (index === 0 ? '黑棋' : '白棋')
+  const label = !person ? '空座' : !person.online ? '重连中' : game?.status === 'setup' ? (game.ready[index] ? '已确认' : '布阵中') : game?.status === 'scoring' ? (game.confirmed[index] ? '已确认' : '数子中') : playing ? (game.turn === index + 1 ? '落子中' : '等待') : person.ready ? '已准备' : '未准备';
+  const isXiangqi = room.kind === 'xiangqi';
+  const color = room.kind === 'junqi' ? (game ? junqiColor(index + 1) : '待分配') : playing || (game && !room.handicap) ? (isXiangqi ? xiangqiColor(index + 1) : index === 0 ? '黑棋' : '白棋')
     : room.handicap ? (room.handicap.giver === index ? `下局执白 · ${HANDICAP_LABELS[room.handicap.level]}` : '下局执黑 · 受让')
-      : '开局时抽签分黑白';
+      : isXiangqi ? '开局时抽签分红黑' : '开局时抽签分黑白';
   const name = person?.name ?? '等待棋友入座';
 
   node.classList.toggle('vacant', !person);
   node.classList.toggle('active', connected && active);
   const avatar = node.querySelector('.seat-avatar');
   avatar.className = `avatar avatar-lg seat-avatar ${person ? tone(person.name) : ''}`;
-  setHTML(avatar, person ? avatarInner(person.name, person.avatar, game ? (index === 0 ? 'b' : 'w') : '') : icon('user'));
+  setHTML(avatar, person ? avatarInner(person.name, person.avatar, game ? (room.kind === 'junqi' ? (index === 0 ? 'r' : 'blue') : isXiangqi ? index === 0 ? 'r' : 'b' : index === 0 ? 'b' : 'w') : '') : icon('user'));
   setHTML(node.querySelector('.seat-name'), `${escapeHTML(name)}${isSelf ? ' <small>（你）</small>' : ''}`);
   node.querySelector('.seat-name').title = name;
   setText(node.querySelector('.seat-color'), color + (playing && game.turn === index + 1 && index === 0 && game.moves === 0 ? ' · 先行' : ''));
@@ -637,49 +660,61 @@ function renderRoom(room) {
   const finished = game?.status === 'finished';
   const watching = seat === -1;
   const go = room.kind === 'go';
+  const isXiangqi = room.kind === 'xiangqi';
+  const isJunqi = room.kind === 'junqi';
+  const setup = game?.status === 'setup';
   const scoring = game?.status === 'scoring';
   const canAct = !watching && connected && seats.every(person => person?.online);
   const myTurn = canAct && playing && game.turn === seat + 1;
-  buildBoard(go);
+  buildBoard(room.kind);
 
   setText($('#room-title'), room.name);
   setText($('#room-code'), `#${room.id}`);
   const handicapLevel = playing ? game.handicap : room.handicap?.level ?? 0;
-  setText($('#room-facts'), go ? GO_FACTS : handicapLevel ? `${RULES} · ${HANDICAP_LABELS[handicapLevel]} · 不计排行` : RULES);
+  setText($('#room-facts'), isJunqi ? JUNQI_FACTS : isXiangqi ? XIANGQI_FACTS : go ? GO_FACTS : handicapLevel ? `${RULES} · ${HANDICAP_LABELS[handicapLevel]} · 不计排行` : RULES);
   $('#watch-badge').hidden = !watching;
   $('#watch-invite').hidden = watching;
   setText($('#invite span'), watching ? '复制观战链接' : '复制邀请');
   setText($('#spectators span'), `${room.spectatorCount} 人观战`);
   setText($('#stat-spectators'), String(room.spectatorCount));
   setText($('#stat-moves'), !game ? '—' : playing ? `第 ${game.moves + 1} 手` : `${game.moves} 手`);
-  setText($('#move-count'), go ? (game?.score ? goScore(game) : `黑提 ${game?.captures[0] ?? 0} 子 · 白提 ${game?.captures[1] ?? 0} 子`) : `已落 ${game?.moves ?? 0} 子`);
+  setText($('#move-count'), go ? (game?.score ? goScore(game) : `黑提 ${game?.captures[0] ?? 0} 子 · 白提 ${game?.captures[1] ?? 0} 子`) : isXiangqi || isJunqi ? `已走 ${game?.moves ?? 0} 手` : `已落 ${game?.moves ?? 0} 子`);
 
   const chip = $('#board-state');
   chip.className = `chip ${!connected ? 'alert' : playing ? 'live' : 'wait'}`;
   setText(chip.querySelector('span'), !connected ? '正在重连'
+    : setup ? '布阵中'
+    : playing && isJunqi ? `${junqiColor(game.turn)}走棋`
+    : playing && isXiangqi ? `${xiangqiColor(game.turn)}走棋${game.check ? ' · 将军' : ''}`
     : playing ? (watching ? `${game.turn === 1 ? '黑棋' : '白棋'}回合` : myTurn ? `${game.turn === 1 ? '黑棋' : '白棋'}回合 · 轮到你落子` : `${game.turn === 1 ? '黑棋' : '白棋'}回合 · 对方思考中`)
     : scoring ? '核对死活与点数' : finished ? '对局已结束' : '等待开局');
 
-  el.board.setAttribute('aria-label', watching ? '观战棋盘，使用方向键查看落点' : `${GAME_NAMES[room.kind]}棋盘，使用方向键移动，按回车${scoring ? '标记死子' : '落子'}`);
-  el.board.dataset.preview = myTurn ? String(seat + 1) : '';
-  const winning = new Set(game?.line);
-  const dead = new Set(game?.dead);
-  points.forEach((point, index) => {
-    const stone = game?.board[index] ?? 0;
-    point.classList.toggle('occupied', stone > 0);
-    point.classList.toggle('last', game?.last === index);
-    point.classList.toggle('win', winning.has(index));
-    point.classList.toggle('dead', dead.has(index));
-    point.firstElementChild.classList.toggle('w', stone === 2);
-    point.setAttribute('aria-label', `${point.dataset.coordinate}，${stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位'}${dead.has(index) ? '，死子' : ''}`);
-    point.setAttribute('aria-disabled', String(scoring ? !canAct || !stone : !myTurn || stone > 0));
-  });
+  el.board.setAttribute('aria-label', watching ? '观战棋盘，使用方向键查看落点' : `${GAME_NAMES[room.kind]}棋盘，使用方向键移动，按回车${scoring ? '标记死子' : isXiangqi || isJunqi ? '选子或走棋' : '落子'}`);
+  el.board.dataset.preview = myTurn && !isXiangqi && !isJunqi ? String(seat + 1) : '';
+  if (isJunqi) {
+    junqi.paint(room, myTurn || (canAct && setup));
+  } else if (isXiangqi) {
+    xiangqi.paint(room, myTurn);
+  } else {
+    const winning = new Set(game?.line);
+    const dead = new Set(game?.dead);
+    points.forEach((point, index) => {
+      const stone = game?.board[index] ?? 0;
+      point.classList.toggle('occupied', stone > 0);
+      point.classList.toggle('last', game?.last === index);
+      point.classList.toggle('win', winning.has(index));
+      point.classList.toggle('dead', dead.has(index));
+      point.firstElementChild.classList.toggle('w', stone === 2);
+      point.setAttribute('aria-label', `${point.dataset.coordinate}，${stone === 1 ? '黑棋' : stone === 2 ? '白棋' : '空位'}${dead.has(index) ? '，死子' : ''}`);
+      point.setAttribute('aria-disabled', String(scoring ? !canAct || !stone : !myTurn || stone > 0));
+    });
+  }
 
   const lowerIndex = watching ? 0 : seat;
   el.lowerSeat.dataset.index = lowerIndex;
   el.upperSeat.dataset.index = 1 - lowerIndex;
-  renderSeat(el.upperSeat, room, 1 - lowerIndex, false);
-  renderSeat(el.lowerSeat, room, lowerIndex, !watching);
+  renderSeat(el.upperSeat, room, 1 - lowerIndex, !watching && seat === 1 - lowerIndex);
+  renderSeat(el.lowerSeat, room, lowerIndex, !watching && seat === lowerIndex);
 
   const [symbol, title, description] = matchMessage(room);
   const status = $('#match-status');
@@ -687,10 +722,10 @@ function renderRoom(room) {
   setHTML(status, `${icon(symbol)}<div><strong>${title}</strong><p>${description}</p></div>`);
 
   const ready = Boolean(seats[seat]?.ready);
-  el.ready.hidden = playing || scoring || watching;
+  el.ready.hidden = playing || scoring || setup || watching;
   el.ready.className = `btn btn-block ${ready ? 'btn-line' : 'btn-gold'}`;
   setText(el.ready.querySelector('span'), ready ? '取消准备' : finished && seats.every(Boolean) ? '再来一局' : '准备');
-  el.takeSeat.hidden = !watching || playing || scoring || seats.every(Boolean);
+  el.takeSeat.hidden = !watching || playing || scoring || setup || seats.every(Boolean);
   const actions = $('#go-actions');
   actions.hidden = !go || watching || !(playing || scoring);
   if (!actions.hidden) {
@@ -706,6 +741,18 @@ function renderRoom(room) {
     resume.disabled = !canAct;
     actions.querySelector('[data-action="go-resign"]').disabled = !connected;
   }
+  const resign = $('[data-action="xiangqi-resign"]');
+  resign.hidden = !isXiangqi || watching || !playing;
+  resign.disabled = !connected;
+  const junqiControls = $('#junqi-actions');
+  junqiControls.hidden = !isJunqi || watching || !(setup || playing);
+  if (!junqiControls.hidden) {
+    for (const button of junqiControls.querySelectorAll('button')) {
+      const resign = button.dataset.action === 'junqi-resign';
+      button.hidden = resign ? !playing : !setup;
+      button.disabled = !connected || (!resign && game.ready[seat]);
+    }
+  }
   renderHandicap(room);
   renderUndo(room);
 
@@ -715,7 +762,7 @@ function renderRoom(room) {
 
 function renderHandicap(room) {
   const block = $('#handicap');
-  block.hidden = room.kind === 'go' || room.seat === -1 || room.game?.status === 'playing';
+  block.hidden = room.kind !== 'gomoku' || room.seat === -1 || room.game?.status === 'playing';
   if (block.hidden) return;
   const handicap = room.handicap;
   const mine = handicap?.giver === room.seat;
@@ -733,7 +780,7 @@ function renderHandicap(room) {
 function renderUndo(room) {
   const { game, seat } = room;
   const playing = game?.status === 'playing';
-  el.undo.hidden = room.kind === 'go' || seat === -1 || !playing;
+  el.undo.hidden = room.kind !== 'gomoku' || seat === -1 || !playing;
   if (!el.undo.hidden) {
     const waiting = game.undo?.color === seat + 1;
     el.undo.disabled = !connected || room.undoColor !== seat + 1;
@@ -797,7 +844,10 @@ function renderChat(room) {
       el.chatLog.insertAdjacentHTML('beforeend', `<p class="msg-system" data-id="${message.id}">${escapeHTML(message.text)}</p>`);
       continue;
     }
-    const role = message.seat === 0 ? '黑棋' : message.seat === 1 ? '白棋' : '观众';
+    const role = message.seat === -1 ? '观众'
+      : room.kind === 'xiangqi' ? xiangqiColor(message.seat + 1)
+      : room.kind === 'junqi' ? junqiColor(message.seat + 1)
+      : message.seat === 0 ? '黑棋' : '白棋';
     const self = isSelfMessage(message, room);
     el.chatLog.insertAdjacentHTML('beforeend', `<div class="msg${self ? ' self' : ''}" data-id="${message.id}">
       <span class="avatar ${tone(message.name)}" aria-hidden="true">${escapeHTML(initial(message.name))}</span>
@@ -853,21 +903,26 @@ function renderResult(room) {
   }
 
   const watching = room.seat === -1;
-  const draw = game.reason === 'draw';
+  const isXiangqi = room.kind === 'xiangqi';
+  const draw = game.winner == null;
   const won = !watching && game.winner === room.seat + 1;
-  const winnerColor = game.winner === 1 ? '黑棋' : '白棋';
+  const isJunqi = room.kind === 'junqi';
+  const winnerColor = isJunqi ? junqiColor(game.winner) : isXiangqi ? xiangqiColor(game.winner) : game.winner === 1 ? '黑棋' : '白棋';
   const seal = $('#result-seal');
   seal.className = `result-seal${draw ? ' draw' : !watching && !won ? ' lose' : ''}`;
   seal.textContent = draw ? '和' : watching || won ? '胜' : '负';
 
   const reasons = { score: '双方确认数子', resign: '认输', line: '五子连珠', timeout: '超时判负', draw: '棋盘下满', left: '对手离场' };
-  const reason = reasons[game.reason] ?? '对局结束';
+  const reason = (isJunqi ? JUNQI_REASONS : isXiangqi ? XIANGQI_REASONS : reasons)[game.reason] ?? '对局结束';
   let title;
   let copy;
   if (room.kind === 'go') {
     title = `${winnerColor}获胜`;
     copy = game.reason === 'score' ? goScore(game) : game.reason === 'resign'
       ? `${game.winner === 1 ? '白棋' : '黑棋'}认输。` : '有一位棋手离开了棋室。';
+  } else if (isXiangqi || isJunqi) {
+    title = draw ? '和棋' : `${winnerColor}获胜`;
+    copy = reason;
   } else if (draw) {
     title = '和棋';
     copy = '棋盘已下满，双方不分胜负。';
@@ -888,7 +943,8 @@ function renderResult(room) {
   const pair = room.seats.every(Boolean);
   $('#result-again').hidden = watching;
   setText($('#result-again').querySelector('b'), pair ? '再来一局' : '准备下一局');
-  setText($('#result-again-note'), pair ? '原班续局交换黑白' : '等待新棋友入座');
+  setText($('#result-again-note'), pair ? (isJunqi ? '原班续局交换红蓝' : isXiangqi ? '原班续局交换红黑' : '原班续局交换黑白') : '等待新棋友入座');
+  if (el.dialog.open && dialogAction === `${room.kind}-resign`) el.dialog.close();
   if (!anyDialogOpen()) el.result.showModal();
 }
 
@@ -928,7 +984,7 @@ function render() {
   knownTable = table?.id ?? null;
   renderHeader();
 
-  const boardLobby = view === 'gomoku' || view === 'go';
+  const boardLobby = ['gomoku', 'go', 'xiangqi', 'junqi'].includes(view);
   const showRoom = room && room.kind === view;
   const showTable = view === 'ddz' && table;
   el.hub.hidden = view !== 'hub';
@@ -936,9 +992,9 @@ function render() {
   el.roomView.hidden = !showRoom;
   el.ddzLobby.hidden = view !== 'ddz' || Boolean(table);
   el.ddzView.hidden = !showTable;
-  for (const [game, node] of [['hub', '#nav-hub'], ['gomoku', '#nav-lobby'], ['go', '#nav-go'], ['ddz', '#nav-ddz'], ['rewards', '#nav-rewards']]) {
-    if (game === view) $(node).setAttribute('aria-current', 'page');
-    else $(node).removeAttribute('aria-current');
+  for (const name of ['hub', 'gomoku', 'go', 'xiangqi', 'junqi', 'ddz', 'rewards']) {
+    if (name === view) $(`#nav-${name}`).setAttribute('aria-current', 'page');
+    else $(`#nav-${name}`).removeAttribute('aria-current');
   }
   const away = (room && view !== room.kind) ? room : (table && view !== 'ddz') ? table : null;
   $('#elsewhere').hidden = !away;
@@ -996,6 +1052,10 @@ const prompts = {
     title: '游戏规则',
     copy: '<p>弈间使用自由五子棋规则，棋盘 15 × 15。</p><ul><li>双方点击「准备」后自动开局。首局随机分配黑白，原班两人续局交换黑白，换棋手后重新抽签。</li><li>黑棋先行，双方轮流在空交叉点落一子。每手限时 30 秒，超时判负。</li><li>横、竖或斜线连成五颗或更多同色棋子即获胜；棋盘下满无人连五则为和棋。</li><li>让子：开局前由让方在棋室选择「让先 / 让二子 / 让三子」，被让方固定执黑。让二子、三子会先在 H8、I9（三子再加 G9）摆好黑子，由白棋先走。修改让子会取消双方准备，重新准备即视为同意；有人离座则恢复不让。让子局不计入排行。</li><li>悔棋：自己落子后、对方落子前，可申请撤回自己的上一手，需对方同意，10 秒未回应视为拒绝，等待期间暂停计时。同意后由你重新落子并重新计时。每人每局可申请 3 次，被拒绝的同一手不能再申请。</li><li>登录智算账号后对局计入每日排行：胜 +1，负局或和棋记 0 分。余额永久保留，日榜按北京时间零点更新。</li><li>棋手断线会暂停计时并保留座位 45 秒，超时未回则判对方获胜。</li></ul>'
   },
+  'junqi-rules': { title: '军棋规则', copy: JUNQI_RULES },
+  'junqi-resign': { title: '确认认输？', copy: '认输后对局结束，对方获胜。', submit: '确认认输' },
+  'xiangqi-rules': { title: '象棋规则', copy: XIANGQI_RULES },
+  'xiangqi-resign': { title: '确认认输？', copy: '认输后本局结束，对方获胜。', submit: '确认认输' },
   'go-rules': { title: '围棋规则', copy: GO_RULES },
   'go-resign': { title: '确认认输？', copy: '认输后本局结束，对方获胜。', submit: '确认认输' },
   'ddz-create': { title: '创建牌桌', copy: '创建后你会直接入座，可以复制链接邀请牌友，人不够时请机器人补位。', label: '牌桌名称（选填）', placeholder: '例如：周五牌局', max: 20, submit: '创建并入座' },
@@ -1006,7 +1066,7 @@ const prompts = {
   },
   'hub-rules': {
     title: '游戏规则',
-    copy: '<p>弈间有三款游戏，进入对应大厅后点「游戏规则」可查看完整规则。</p><ul><li>五子棋：15 × 15 棋盘，黑棋先行，每手 30 秒，横竖斜任一方向先连成五子者胜。支持让子和悔棋。</li><li>围棋：19 路棋盘，黑棋先行，提子围地。双方停一手后数子，白方加 7.5 点。</li><li>斗地主：三人一桌，叫地主、抢地主、加倍，炸弹和王炸翻倍，先出完手牌的一方获胜。人不够时可以请机器人补位。</li><li>登录智算账号后，三款游戏的计分对局共用永久积分。赢局加分，输局记 0 分，胜负照常统计。每日总榜只统计当日对局，北京时间零点更新。兑换仅扣可用余额。</li></ul>'
+    copy: '<p>弈间的对战游戏，进入对应大厅后点「游戏规则」可查看完整规则。</p><ul><li>五子棋：15 × 15 棋盘，黑棋先行，每手 30 秒，横竖斜任一方向先连成五子者胜。支持让子和悔棋。</li><li>围棋：19 路棋盘，黑棋先行，提子围地。双方停一手后数子，白方加 7.5 点。</li><li>象棋：红方先行，选子后移动，将死或困毙判胜。</li><li>军棋：双人暗棋，双方先布阵，夺旗获胜。</li><li>斗地主：三人一桌，叫地主、抢地主、加倍，炸弹和王炸翻倍，先出完手牌的一方获胜。人不够时可以请机器人补位。</li><li>登录智算账号后，对战游戏的计分对局共用永久积分。赢局加分，输局记 0 分，胜负照常统计。每日总榜只统计当日对局，北京时间零点更新。兑换仅扣可用余额。</li></ul>'
   },
   invite: { title: '邀请棋友', copy: '复制下面的链接发送给好友，打开即可入座。', label: '房间邀请链接' },
   'watch-invite': { title: '邀请观战', copy: '好友打开链接后会进入观战视角。', label: '房间观战链接' }
@@ -1233,8 +1293,10 @@ $('#dialog-form').addEventListener('submit', async event => {
   el.dialogError.hidden = true;
   el.dialogSubmit.disabled = true;
   const commands = {
-    create: [view === 'go' ? 'go-create' : 'create', { name: field }],
+    create: [view === 'gomoku' ? 'create' : `${view}-create`, { name: field }],
     'go-resign': ['go-resign'],
+    'xiangqi-resign': ['xiangqi-resign'],
+    'junqi-resign': ['junqi-resign'],
     'ddz-create': ['ddz-create', { name: field }],
     profile: ['rename', { name: field }],
     leave: ['leave'],
@@ -1273,7 +1335,7 @@ document.addEventListener('click', event => {
       else window.scrollTo({ top: 0, behavior: 'smooth' });
       break;
     case 'rules':
-      openDialog(view === 'gomoku' ? 'rules' : view === 'ddz' || view === 'go' ? `${view}-rules` : 'hub-rules');
+      openDialog(view === 'gomoku' ? 'rules' : GAME_NAMES[view] ? `${view}-rules` : 'hub-rules');
       break;
     case 'create':
       openDialog('create');
@@ -1329,8 +1391,15 @@ document.addEventListener('click', event => {
       if (room?.seats[room.seat] && !room.seats[room.seat].ready) run('ready', { ready: true });
       break;
     case 'quick':
-      run(view === 'go' ? 'go-quick' : 'quick');
+      run(view === 'gomoku' ? 'quick' : `${view}-quick`);
       break;
+    case 'junqi-shuffle':
+      junqi.reset();
+      run(button.dataset.action);
+      break;
+    case 'junqi-quick':
+    case 'junqi-confirm':
+    case 'xiangqi-quick':
     case 'go-quick':
     case 'go-pass':
       run(button.dataset.action);
@@ -1339,8 +1408,10 @@ document.addEventListener('click', event => {
     case 'go-resume':
       run(button.dataset.action, { revision: room.game.revision });
       break;
+    case 'junqi-resign':
+    case 'xiangqi-resign':
     case 'go-resign':
-      openDialog('go-resign');
+      openDialog(button.dataset.action);
       break;
     case 'join':
     case 'watch':
@@ -1395,7 +1466,9 @@ el.board.addEventListener('click', event => {
   if (point?.getAttribute('aria-disabled') !== 'false') return;
   const index = Number(point.dataset.index);
   const room = state.room;
-  if (room.game.status === 'scoring') run('go-mark', { index, revision: room.game.revision });
+  if (room.kind === 'junqi') junqi.activate(room, index);
+  else if (room.kind === 'xiangqi') xiangqi.activate(room, index);
+  else if (room.game.status === 'scoring') run('go-mark', { index, revision: room.game.revision });
   else run(room.kind === 'go' ? 'go-move' : 'move', { index });
 });
 el.board.addEventListener('focusin', event => {
@@ -1415,6 +1488,8 @@ el.board.addEventListener('keydown', event => {
 
 /* ---------- Start ---------- */
 
+const junqi = createJunqiBoard(points, run);
+const xiangqi = createXiangqiBoard(points, run);
 const rewards = createRewards({ $, post, escapeHTML, toast });
 const ddz = createDdz({
   $, run, toast, escapeHTML, icon, tone, initial, avatarInner, scoreText, setText, setHTML,

@@ -1,0 +1,7 @@
+The Rust movement and combat rules are adapted from algorithms.py and the
+12 × 5 board layout in __init__.py in victorsongyw/land-battle-chess-game,
+revision 94416edc6178eee379cb98293c581334f90bde93 (MIT).
+
+Changes: ported to Rust, enforce railway edges and blockers, and use direct
+flag capture to end the game. The room, private layouts and frontend belong
+to this application.

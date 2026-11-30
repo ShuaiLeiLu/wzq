@@ -4,10 +4,12 @@ mod ddz;
 mod game;
 mod go;
 mod history;
+mod junqi;
 mod prediction;
 mod ranking;
 mod rapfi;
 mod rewards;
+mod xiangqi;
 
 use std::{
     convert::Infallible,
@@ -566,6 +568,7 @@ fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     go::check_engine()?;
+    xiangqi::check_engine()?;
     let address = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = std::env::var("PORT")
         .unwrap_or_else(|_| "3000".into())
@@ -624,6 +627,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/", get(page))
         .route("/wzq", get(page))
         .route("/go", get(page))
+        .route("/junqi", get(page))
+        .route(
+            "/junqi.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../public/junqi.js"),
+                )
+            }),
+        )
+        .route(
+            "/licenses/junqi",
+            get(|| async { format!("{}\n\n{}\n{}", junqi::SOURCE, junqi::NOTICE, junqi::LICENSE) }),
+        )
+        .route("/xiangqi", get(page))
+        .route(
+            "/xiangqi.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../public/xiangqi.js"),
+                )
+            }),
+        )
+        .route(
+            "/licenses/xiangqi",
+            get(|| async { format!("xiangqi.js\n{}\n\n{}", xiangqi::SOURCE, xiangqi::LICENSE) }),
+        )
         .route("/rewards", get(page))
         .route("/admin", get(page))
         .route(

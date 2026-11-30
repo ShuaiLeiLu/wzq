@@ -631,12 +631,15 @@ input::placeholder { color: #8b8270; }
 
 /* ---------- Hub ---------- */
 .hub { padding-bottom: 80px; }
-.hub-hero { padding-bottom: 36px; }
-.hub-art { min-height: 340px; }
-.hub-board { position: absolute; left: 6%; top: 8%; width: min(300px, 62%); padding: 14px; border-radius: 16px; background: var(--rosewood); transform: rotate(-10deg); box-shadow: 0 0 0 1px rgba(233, 203, 139, 0.35), 0 40px 70px rgba(90, 60, 25, 0.28); }
+.hub-hero { gap: 40px; padding: 4px 0 32px; }
+.hub-hero .hero-copy { flex-basis: 440px; gap: 16px; }
+.hub-hero h1 { font-size: clamp(40px, 4.4vw, 56px); }
+.hub-hero .hero-stats dd { font-size: 22px; }
+.hub-art { flex-basis: 340px; min-height: 280px; padding: 0; }
+.hub-board { position: absolute; left: 8%; top: 8%; width: min(230px, 54%); padding: 14px; border-radius: 16px; background: var(--rosewood); transform: rotate(-10deg); box-shadow: 0 0 0 1px rgba(233, 203, 139, 0.35), 0 40px 70px rgba(90, 60, 25, 0.28); }
 .hub-board .wood-lines::before { display: none; }
-.hub-art .hub-card { --cw: 104px; position: absolute; right: calc(8% + (2 - var(--i)) * 58px); bottom: calc(6% + var(--i) * 6px); transform: rotate(calc(var(--i) * 10deg - 4deg)); box-shadow: 0 26px 44px rgba(90, 60, 25, 0.28); }
-.games { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 24px; }
+.hub-art .hub-card { z-index: 1; --cw: 88px; position: absolute; right: calc(8% + (2 - var(--i)) * 50px); bottom: calc(6% + var(--i) * 6px); transform: rotate(calc(var(--i) * 10deg - 4deg)); box-shadow: 0 26px 44px rgba(90, 60, 25, 0.28); }
+.games { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .game-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 24px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow-md); transition: transform 0.2s ease, box-shadow 0.2s ease; }
 .game-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); }
 .game-art { position: relative; height: 200px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--rosewood); }
@@ -665,6 +668,20 @@ input::placeholder { color: #8b8270; }
 .game-actions .btn { padding-inline: 14px; }
 .game-practice { min-height: 44px; margin-inline-start: auto; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
 .game-practice:disabled { opacity: .5; }
+.games .game-art { height: 168px; }
+.games .game-gomoku .wood, .games .game-xiangqi .xiangqi-art { width: 128px; }
+.games .game-junqi .junqi-art { width: 200px; }
+/* Five games: the last card takes two cells, so two and three columns both fill every row. */
+@media (min-width: 620px) {
+  .games { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .games .game-ddz { grid-column: span 2; flex-direction: row; }
+  .games .game-ddz .game-art { flex: 1 1 0; height: auto; min-height: 168px; }
+  .games .game-ddz .game-main { flex: 1 1 0; justify-content: center; }
+  .games .game-ddz .game-actions { margin-top: 0; }
+}
+@media (min-width: 940px) {
+  .games { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @container (max-width: 310px) {
   .game-actions .btn { padding-inline: 10px; }
   .game-actions .btn .icon { display: none; }
@@ -985,3 +1002,91 @@ input::placeholder { color: #8b8270; }
 .reward-code { display: grid; gap: 6px; margin-top: 10px; }
 .reward-code code { width: fit-content; display: block; padding: 4px 8px; border-radius: 6px; background: var(--soft); overflow-wrap: anywhere; user-select: all; }
 .reward-code div { display: flex; flex-wrap: wrap; column-gap: 14px; }
+
+/* Chinese chess uses the intersection spacing of a 9 × 10 board. */
+.xiangqi-board, .xiangqi-art { aspect-ratio: 9 / 10; }
+.xiangqi-board .wood-lines, .xiangqi-art > .wood-lines {
+  inset: 5% 5.5556%; background: none; box-shadow: inset 1px 0 var(--grid), inset -1px 0 var(--grid);
+}
+.xiangqi-board .wood-lines::before, .xiangqi-art > .wood-lines::before { display: none; }
+.xiangqi-half {
+  position: absolute; inset: 0 0 auto; height: 44.4444%;
+  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 12.5% 25%; box-shadow: inset -1px -1px var(--grid);
+}
+.xiangqi-half:last-child { inset: auto 0 0; }
+.xiangqi-half::after {
+  content: ""; position: absolute; inset: 0 37.5% auto; height: 50%;
+  background: linear-gradient(45deg, transparent calc(50% - .5px), var(--grid) 50%, transparent calc(50% + .5px)),
+    linear-gradient(135deg, transparent calc(50% - .5px), var(--grid) 50%, transparent calc(50% + .5px));
+}
+.xiangqi-half:last-child::after { inset-block: auto 0; }
+.xiangqi-river { position: absolute; inset: 44.4444% 0; display: flex; align-items: center; justify-content: space-around; color: #573318; font: 700 clamp(12px, 5cqi, 28px)/1 var(--serif); letter-spacing: 0.15em; }
+.xiangqi-board .board { inset: 0; grid-template: repeat(10, minmax(0, 1fr)) / repeat(9, minmax(0, 1fr)); }
+.xiangqi-board .coords-top { left: 0; right: 0; height: 3%; }
+.xiangqi-board .coords-left { top: 0; bottom: 0; width: 2%; }
+.xiangqi-piece {
+  display: grid; place-items: center; width: 87%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  border: 1px solid #79583a; color: #261c13; background: radial-gradient(circle at 30% 24%, #fff2d5, #e8ba7b 82%);
+  box-shadow: inset 0 0 0 2px rgba(112, 64, 27, 0.22), 0 2px 4px #3f1c1466;
+  font: 900 clamp(11px, 6.5cqi, 36px)/1 var(--serif); font-style: normal;
+}
+.xiangqi-piece.red { color: #992d21; border-color: #a23b2d; }
+.xiangqi-board .point:not(.occupied) .xiangqi-piece { visibility: hidden; }
+.xiangqi-board .point.recent { background-color: #ffeea04f; }
+.xiangqi-board .point.selected .xiangqi-piece, .xiangqi-board .point.checked .xiangqi-piece { outline: 2px solid #993127; }
+.xiangqi-board .point.target::before { content: ""; position: absolute; width: 26%; aspect-ratio: 1; border-radius: 50%; background: #285d41; }
+.xiangqi-board .point.target.occupied .xiangqi-piece { outline: 2px solid #285d41; }
+.stone-r { background: radial-gradient(circle at 28% 25%, #ffaf93, #ae382a 58%, #682117); }
+.xiangqi-art { container-type: inline-size; }
+.xiangqi-art .xiangqi-piece { position: absolute; width: 9.5%; transform: translate(-50%, -50%); }
+.xiangqi-art .xiangqi-river { font-size: clamp(6px, 5cqi, 18px); }
+.xiangqi-art .xiangqi-piece { font-size: clamp(6px, 6.5cqi, 24px); }
+.game-xiangqi .game-art { background: radial-gradient(ellipse at 54% 24%, #92543b, #462b23 78%); }
+.game-xiangqi .xiangqi-art { flex: none; width: 151px; transform: rotate(-8deg); box-shadow: var(--shadow-lg); }
+.xiangqi-hero-art { width: 100%; }
+
+@media (min-width: 1280px) {
+  .topbar-inner { gap: 22px; }
+  .nav-link { padding-inline: 10px; }
+}
+@media (min-width: 861px) and (max-width: 1279px) {
+  .topbar-inner { flex-wrap: wrap; gap: 12px 18px; }
+  .nav { order: 3; width: 100%; justify-content: space-between; overflow-x: auto; }
+}
+
+/* Junqi's railway board and face-down pieces. */
+#junqi-actions { display: grid; gap: 8px; }
+.junqi-board { aspect-ratio: 5 / 7; max-width: 440px; margin-inline: auto; }
+.junqi-board .board { inset: 0; grid-template: repeat(12, minmax(0, 1fr)) / repeat(5, minmax(0, 1fr)); }
+.junqi-board .wood-lines { inset: 0; background: none; }
+.junqi-board .wood-lines::before, .junqi-board .coords { display: none; }
+.junqi-board .wood-lines canvas { display: block; width: 100%; height: 100%; }
+.junqi-board .point { border-radius: 6px; }
+.junqi-piece {
+  display: grid; place-items: center; width: 76%; height: 72%; pointer-events: none;
+  border-radius: 4px; font: 800 clamp(11px, 4.1cqi, 19px)/1 var(--serif);
+}
+.junqi-board .point[data-terrain="camp"] .junqi-piece { border-radius: 50%; width: 53%; border: 1px solid #64815b; background: #dac99d; color: #314a31; }
+.junqi-board .point[data-terrain="hq"] .junqi-piece { border: 1px solid #91722f; background: #eddbad; color: #624d22; }
+.junqi-board .point[data-side="1"] .junqi-piece { border: 1px solid #752c24; background: #a13d32; color: #fff6da; border-radius: 4px; width: 76%; }
+.junqi-board .point[data-side="2"] .junqi-piece { border: 1px solid #2b455f; background: #386080; color: #fff6da; border-radius: 4px; width: 76%; }
+.junqi-board .point[data-covered="true"] .junqi-piece { background-image: repeating-linear-gradient(45deg, #ffffff12 0 2px, transparent 2px 5px); }
+.junqi-board .point.junqi-last { background: #fff3a046; }
+.junqi-board .point.junqi-selected .junqi-piece, .junqi-board .point.junqi-target .junqi-piece { outline: 2px solid #204c36; outline-offset: 2px; }
+.junqi-board .point.junqi-target { background: #b5dfab61; }
+.stone-blue { background: radial-gradient(circle at 28% 25%, #a8d5ee, #386080 58%, #223c53); }
+.game-junqi .game-art { background: radial-gradient(ellipse at 55% 35%, #657459, #283d33); }
+.junqi-art {
+  display: flex; align-items: center; justify-content: center; gap: 5%; width: 78%; aspect-ratio: 8 / 5;
+  margin-inline: auto; border: 3px double #96724d; border-radius: 7px; transform: rotate(-8deg);
+  background: repeating-linear-gradient(90deg, transparent 0 24%, #8e6d495c 25%),
+    repeating-linear-gradient(0deg, #e0bf8d 0 30%, #6d49383b 33%), #d9b27c;
+  box-shadow: 0 10px 24px #1f1a1440; container-type: inline-size;
+}
+.junqi-art span {
+  padding: 8% 4%; border-radius: 4px; background: #9a352b; color: #fff2d4;
+  font: 800 clamp(6px, 8.5cqi, 25px)/1 var(--serif);
+}
+.junqi-art span:nth-child(2) { background: #375a78; }
+.junqi-hero-art { width: 95%; }

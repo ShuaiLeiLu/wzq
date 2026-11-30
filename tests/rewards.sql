@@ -22,7 +22,7 @@ BEGIN
         'detail',CASE WHEN game='ddz' THEN '{"landlord":0,"winnerSeat":0,"deltas":[4,-2,-2]}'::jsonb
                      WHEN game='go' THEN '{"winner":2}'::jsonb
                      ELSE '{"winner":1}'::jsonb END))
-    INTO events FROM unnest(ARRAY['gomoku','go','ddz']) AS g(game);
+    INTO events FROM unnest(ARRAY['gomoku','go','xiangqi','junqi','ddz']) AS g(game);
     PERFORM wzq_api.save_scored_events(jsonb_path_query_array(events, '$[*] ? (@.match.game == "go")'));
     ASSERT wzq_api.daily_leaderboard(uid)->'you'->>'points'='10';
     ASSERT (SELECT balance FROM wzq_private.wallets WHERE user_id=uid)=11;
@@ -31,14 +31,14 @@ BEGIN
     PERFORM wzq_api.save_scored_events(events);
     PERFORM wzq_api.save_scored_events(events);
     ranking := wzq_api.daily_leaderboard(uid)->'you';
-    ASSERT ranking->>'points'='15' AND ranking->>'wins'='3';
-    ASSERT (SELECT balance FROM wzq_private.wallets WHERE user_id=uid)=16;
+    ASSERT ranking->>'points'='26' AND ranking->>'wins'='5';
+    ASSERT (SELECT balance FROM wzq_private.wallets WHERE user_id=uid)=27;
     losing_rank := wzq_api.daily_leaderboard(uid+1)->'you';
-    ASSERT losing_rank->>'points'='0' AND losing_rank->>'losses'='3' AND losing_rank->>'games'='3';
+    ASSERT losing_rank->>'points'='0' AND losing_rank->>'losses'='5' AND losing_rank->>'games'='5';
     ASSERT (SELECT balance FROM wzq_private.wallets WHERE user_id=uid+1)=0;
     ASSERT (SELECT count(*) FROM wzq_private.game_events WHERE match_id IN (
         SELECT e->'match'->>'id' FROM jsonb_array_elements(events) AS e
-    ) AND (detail ? 'winner' OR detail ? 'winnerSeat'))=3;
+    ) AND (detail ? 'winner' OR detail ? 'winnerSeat'))=5;
 
     PERFORM wzq_api.save_prize(NULL,NULL,'奖品','测试类型','',3,2,true);
     SELECT currval(pg_get_serial_sequence('wzq_private.prizes','id')) INTO prize;
@@ -46,11 +46,11 @@ BEGIN
     receipt := wzq_api.redeem_prize(uid,req,prize,3);
     ASSERT receipt ? 'id' AND receipt=wzq_api.redeem_prize(uid,req,prize,3);
     ASSERT (SELECT stock FROM wzq_private.prizes WHERE id=prize)=1;
-    ASSERT (SELECT balance FROM wzq_private.wallets WHERE user_id=uid)=13;
+    ASSERT (SELECT balance FROM wzq_private.wallets WHERE user_id=uid)=24;
     ASSERT wzq_api.daily_leaderboard(uid)->'you'=ranking;
     ASSERT wzq_api.save_prize(prize,1,'旧库存','测试类型','',3,2,true) ? 'error';
-    PERFORM wzq_api.save_prize(prize,2,'新名称','新类型','',14,1,true);
-    ASSERT wzq_api.redeem_prize(uid,gen_random_uuid(),prize,14) ? 'error';
+    PERFORM wzq_api.save_prize(prize,2,'新名称','新类型','',25,1,true);
+    ASSERT wzq_api.redeem_prize(uid,gen_random_uuid(),prize,25) ? 'error';
     PERFORM wzq_api.fulfill_reward((receipt->>'id')::bigint);
     ASSERT EXISTS (SELECT 1 FROM wzq_private.redemptions WHERE id=(receipt->>'id')::bigint
         AND name='奖品' AND category='测试类型' AND cost=3 AND fulfilled_at IS NOT NULL);

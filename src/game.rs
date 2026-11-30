@@ -13,8 +13,10 @@ use crate::{
     ddz::room::DdzRoom,
     go,
     history::{Archive, Journal},
+    junqi,
     prediction::{Forecast, Position},
     ranking::{ChampionBroadcast, RankedPlayer},
+    xiangqi,
 };
 
 pub(crate) const SIZE: usize = 15;
@@ -351,6 +353,9 @@ struct Handicap {
 enum Board {
     Gomoku(Option<Match>),
     Go(Option<go::Game>),
+    Xiangqi(Option<xiangqi::Game>),
+    #[serde(skip)]
+    Junqi(Option<junqi::Game>),
 }
 
 impl Board {
@@ -358,6 +363,8 @@ impl Board {
         match self {
             Self::Gomoku(_) => "gomoku",
             Self::Go(_) => "go",
+            Self::Xiangqi(_) => "xiangqi",
+            Self::Junqi(_) => "junqi",
         }
     }
 }
@@ -416,12 +423,16 @@ impl Room {
         match &mut self.board {
             Board::Gomoku(game) => *game = None,
             Board::Go(game) => *game = None,
+            Board::Xiangqi(game) => *game = None,
+            Board::Junqi(game) => *game = None,
         }
     }
     fn playing(&self) -> bool {
         match &self.board {
             Board::Gomoku(game) => game.as_ref().is_some_and(Match::playing),
             Board::Go(game) => game.as_ref().is_some_and(go::Game::playing),
+            Board::Xiangqi(game) => game.as_ref().is_some_and(xiangqi::Game::playing),
+            Board::Junqi(game) => game.as_ref().is_some_and(junqi::Game::playing),
         }
     }
     fn joinable(&self) -> bool {
@@ -503,6 +514,20 @@ impl Store {
                 .into_iter()
                 .map(|(id, name)| {
                     Room::new(id.into(), name.into(), "bamboo", true, Board::Go(None))
+                }),
+        )
+        .chain(
+            [("1301", "楚河棋室"), ("1302", "汉界棋室")]
+                .into_iter()
+                .map(|(id, name)| {
+                    Room::new(id.into(), name.into(), "pine", true, Board::Xiangqi(None))
+                }),
+        )
+        .chain(
+            [("1401", "烽火棋室"), ("1402", "沙盘棋室")]
+                .into_iter()
+                .map(|(id, name)| {
+                    Room::new(id.into(), name.into(), "stone", true, Board::Junqi(None))
                 }),
         )
         .collect();
@@ -675,7 +700,10 @@ impl Store {
                 "seats": room.seats.each_ref().map(|seat| seat.as_ref().and_then(|key| self.players.get(key)).map(|person| json!({
                     "name": person.name, "ready": person.ready, "online": person.connection.is_some(),
                     "avatar": self.profile(person).map_or("", |profile| profile.avatar.as_str()) }))),
-                "game": room.board, "guidance": room.guidance,
+                "game": match &room.board {
+                    Board::Junqi(game) => game.as_ref().map_or(Value::Null, |game| game.view(room.seat(token))),
+                    board => json!(board),
+                }, "guidance": room.guidance,
                 "prediction": room.gomoku().filter(|g| g.playing()).and_then(|g| g.predictions.get(&g.board)?.as_ref()),
                 "handicap": room.handicap.as_ref().map(|handicap| json!({ "level": handicap.level, "giver": room.seat(&handicap.giver) })),
                 "undoColor": room.gomoku().and_then(Match::undo_candidate),
@@ -821,6 +849,8 @@ impl Store {
             let handicap = room.handicap.as_ref().map_or(0, |h| h.level);
             let mode = match &room.board {
                 Board::Go(_) => "19 路 · 数子法 · 白方加 7.5 点",
+                Board::Xiangqi(_) => "中国象棋 · 红方先行",
+                Board::Junqi(_) => "双人暗棋 · 陆战棋",
                 Board::Gomoku(_) => HANDICAP_LABELS[usize::from(handicap)],
             };
             let mut journal = Journal::start(
@@ -840,6 +870,8 @@ impl Store {
             }
             let board = match &room.board {
                 Board::Go(_) => Board::Go(Some(go::Game::new(journal))),
+                Board::Xiangqi(_) => Board::Xiangqi(Some(xiangqi::Game::new(journal))),
+                Board::Junqi(_) => Board::Junqi(Some(junqi::Game::new(journal))),
                 Board::Gomoku(_) => {
                     let mut game = Match::new(now, handicap);
                     game.journal = journal;
@@ -922,6 +954,16 @@ impl Store {
                 if game.playing() {
                     game.finish(2 - seat as u8, "left");
                 }
+            }
+            if let Board::Xiangqi(Some(game)) = &mut room.board
+                && game.playing()
+            {
+                game.finish(Some(2 - seat as u8), "left");
+            }
+            if let Board::Junqi(Some(game)) = &mut room.board
+                && game.playing()
+            {
+                game.finish(Some(2 - seat as u8), "left");
             }
             for key in room.seats.iter().flatten() {
                 self.players.get_mut(key).expect("occupied seat").ready = false;
@@ -1039,7 +1081,7 @@ impl Store {
                 }
                 player.name = name;
             }
-            Some("create" | "go-create") => {
+            Some("create" | "go-create" | "xiangqi-create" | "junqi-create") => {
                 if self.players[token].room.is_some() {
                     return Err("请先退出当前房间。");
                 }
@@ -1053,10 +1095,11 @@ impl Store {
                 } else {
                     name
                 };
-                let board = if action == Some("go-create") {
-                    Board::Go(None)
-                } else {
-                    Board::Gomoku(None)
+                let board = match action {
+                    Some("go-create") => Board::Go(None),
+                    Some("xiangqi-create") => Board::Xiangqi(None),
+                    Some("junqi-create") => Board::Junqi(None),
+                    _ => Board::Gomoku(None),
                 };
                 self.rooms.push(Room::new(id, name, "pine", false, board));
                 self.join(token, self.rooms.len() - 1, false)?;
@@ -1071,11 +1114,12 @@ impl Store {
                     .ok_or("没有找到这个房间，请核对房间号。")?;
                 self.join(token, index, action == Some("watch"))?;
             }
-            Some("quick" | "go-quick") => {
-                let kind = if action == Some("go-quick") {
-                    "go"
-                } else {
-                    "gomoku"
+            Some("quick" | "go-quick" | "xiangqi-quick" | "junqi-quick") => {
+                let kind = match action {
+                    Some("go-quick") => "go",
+                    Some("xiangqi-quick") => "xiangqi",
+                    Some("junqi-quick") => "junqi",
+                    _ => "gomoku",
                 };
                 let index = self
                     .rooms
@@ -1120,8 +1164,8 @@ impl Store {
                     .ok_or("请选择让子档位。")?;
                 let name = self.players[token].name.clone();
                 let room = &mut self.rooms[index];
-                if matches!(room.board, Board::Go(_)) {
-                    return Err("围棋采用分先对局。");
+                if !matches!(room.board, Board::Gomoku(_)) {
+                    return Err("让子设置仅适用于五子棋。");
                 }
                 if room.playing() {
                     return Err("对局进行中，无法修改让子。");
@@ -1199,6 +1243,50 @@ impl Store {
                 game.action(seat, action, data)?;
                 if game.playing() {
                     return Ok(Some(self.rooms[index].id.clone()));
+                }
+            }
+            Some(action @ ("xiangqi-move" | "xiangqi-resign")) => {
+                let index = current.ok_or("请先加入象棋棋室。")?;
+                let room = &self.rooms[index];
+                let seat = room.seat(token).ok_or("只有入座棋手可以操作。")?;
+                if action == "xiangqi-move"
+                    && !room
+                        .seats
+                        .iter()
+                        .all(|seat| seat.as_ref().is_some_and(|key| self.online(key)))
+                {
+                    return Err("请等待双方棋手就位。");
+                }
+                let Board::Xiangqi(Some(game)) = &mut self.rooms[index].board else {
+                    return Err("请等待象棋对局开始。");
+                };
+                game.action(seat, action, data)?;
+                if game.playing() {
+                    return Ok(Some(self.rooms[index].id.clone()));
+                }
+            }
+            Some(
+                action @ ("junqi-move" | "junqi-resign" | "junqi-swap" | "junqi-shuffle"
+                | "junqi-confirm"),
+            ) => {
+                let index = current.ok_or("请先加入军棋棋室。")?;
+                let room = &mut self.rooms[index];
+                let seat = room.seat(token).ok_or("只有入座棋手可以操作。")?;
+                if action == "junqi-move"
+                    && !room.seats.iter().all(|seat| {
+                        seat.as_ref()
+                            .and_then(|key| self.players.get(key))
+                            .is_some_and(|p| p.connection.is_some())
+                    })
+                {
+                    return Err("请等待双方棋手就位。");
+                }
+                let Board::Junqi(Some(game)) = &mut room.board else {
+                    return Err("请等待军棋对局开始。");
+                };
+                game.action(seat, action, data)?;
+                if game.playing() {
+                    return Ok(Some(room.id.clone()));
                 }
             }
             Some("move") => {

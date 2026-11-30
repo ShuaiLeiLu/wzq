@@ -11,7 +11,7 @@ CREATE OR REPLACE FUNCTION wzq_private.record_board_match(
 ) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 DECLARE
     match_day date := (to_timestamp(p_finished_at) AT TIME ZONE 'Asia/Shanghai')::date;
-    win_points integer := CASE p_game WHEN 'go' THEN 10 WHEN 'gomoku' THEN 1 END;
+    win_points integer := CASE p_game WHEN 'go' THEN 10 WHEN 'xiangqi' THEN 10 WHEN 'gomoku' THEN 1 WHEN 'junqi' THEN 1 END;
 BEGIN
     IF win_points IS NULL OR p_id !~ '^[a-f0-9]{32}$' OR jsonb_array_length(p_players) <> 2
         OR p_winner NOT IN (1, 2) THEN

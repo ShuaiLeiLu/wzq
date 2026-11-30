@@ -85,7 +85,7 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     $('#order-list').replaceChildren();
     if (!view) return;
     $('#reward-title').textContent = admin() ? '奖品管理' : '积分兑换';
-    $('#reward-subtitle').textContent = admin() ? '设置奖品类型、库存和每件所需积分。' : '三款游戏共用积分，余额永久保留。';
+    $('#reward-subtitle').textContent = admin() ? '设置奖品类型、库存和每件所需积分。' : '对战游戏共用积分，余额永久保留。';
     $('#orders-title').textContent = admin() ? '用户兑换记录' : '我的兑换记录';
     $('#prizes-title').textContent = admin() ? '奖品设置' : '可兑换奖品';
     $('#reward-manage').hidden = admin() || !account?.admin;
