@@ -107,7 +107,7 @@
           <div class="game-art" aria-hidden="true"><div class="wood"><div class="wood-lines"></div><i class="mini-stone b" style="left:43.75%;top:50%"></i><i class="mini-stone w" style="left:50%;top:43.75%"></i><i class="mini-stone b" style="left:56.25%;top:56.25%"></i><i class="mini-stone w last" style="left:43.75%;top:37.5%"></i></div></div>
           <div class="game-main">
             <div class="game-title"><h2>五子棋</h2><span class="chip live" id="hub-gomoku-chip"><i></i><span>—</span></span></div>
-            <p>十五道纵横，先连五子者胜。支持让子、悔棋，双人对弈每手 30 秒。</p>
+            <p>先连五子者胜，每手 30 秒。支持让子、悔棋，棋盘上方可看实时胜率预测。</p>
             <div class="game-actions">
               <button class="btn btn-gold" type="button" data-action="game" data-game="gomoku">进入五子棋大厅<svg class="icon"><use href="#i-next"/></svg></button>
               <button class="btn btn-line" type="button" data-action="quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
@@ -159,7 +159,7 @@
         <div class="hero-copy">
           <span class="eyebrow"><i></i>实时对弈 · 好友邀约 · 观战弹幕</span>
           <h1 id="hero-title">黑白之间<br><em>自有乾坤</em></h1>
-          <p class="hero-lead">十五道纵横，一局见高下。进入棋室双方准备即开局，每手 30 秒，先连五子者胜。邀请好友对弈，或旁观高手过招。</p>
+          <p class="hero-lead">进入棋室，双方准备后开局。每手 30 秒，先连五子者胜。对弈或观战时，都能在棋盘上方查看实时胜率预测。</p>
           <div class="hero-actions">
             <button class="btn btn-gold btn-xl" type="button" data-action="quick" data-network disabled><svg class="icon"><use href="#i-zap"/></svg>快速开局</button>
             <button class="btn btn-line btn-xl" type="button" data-action="create" data-network disabled><svg class="icon"><use href="#i-plus"/></svg>创建房间</button>
@@ -388,9 +388,9 @@
             <button class="pill-toggle" id="barrage-toggle" type="button" data-action="barrage" aria-pressed="true"><svg class="icon"><use href="#i-barrage"/></svg>弹幕</button>
             <button class="pill-toggle chat-jump" id="chat-jump" type="button" data-action="chat"><svg class="icon"><use href="#i-message"/></svg><span>对话</span></button>
           </div>
-          <div class="win-rate" id="win-rate" hidden>
-            <div class="odds-labels"><strong id="odds-title">实时模拟胜率</strong><span id="odds-values" role="status" aria-atomic="true"></span></div>
-            <div id="odds-bar" aria-hidden="true"></div>
+          <div class="win-rate" id="win-rate">
+            <div class="odds-labels"><span><strong id="odds-title">实时胜率预测</strong> <small id="odds-source"></small></span><span id="odds-values" role="status" aria-atomic="true">双方准备后显示黑胜、和棋和白胜概率</span></div>
+            <div id="odds-bar" aria-hidden="true" hidden></div>
             <details id="odds-details" hidden>
               <summary>局面分析</summary>
               <p id="odds-tactic" hidden></p>

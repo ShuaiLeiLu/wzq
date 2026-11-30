@@ -524,7 +524,6 @@ function renderSeat(node, room, index, isSelf) {
 }
 
 function renderWinRate(game, forecast) {
-  const panel = $('#win-rate');
   const trend = $('#odds-history');
   const history = game?.blackWinHistory ?? [];
   const trendKey = JSON.stringify(history);
@@ -546,11 +545,15 @@ function renderWinRate(game, forecast) {
   oddsKey = key;
   oddsWorker?.terminate();
   oddsWorker = null;
-  panel.hidden = !game;
-  if (!game) return;
-
   const bar = $('#odds-bar');
   const values = $('#odds-values');
+  bar.hidden = !game;
+  setText($('#odds-title'), game?.status === 'finished' ? '最终结果' : '实时胜率预测');
+  if (!game) {
+    setText($('#odds-source'), '');
+    setText(values, '双方准备后显示黑胜、和棋和白胜概率');
+    return;
+  }
   function show([draw, black, white]) {
     setText(values, `黑胜 ${black}%　·　和棋 ${draw}%　·　白胜 ${white}%`);
     bar.style.setProperty('--black', black + '%');
@@ -559,8 +562,8 @@ function renderWinRate(game, forecast) {
   }
 
   const finished = game.status === 'finished';
-  const titles = { rapfi: 'Rapfi 引擎胜率', tactic: '战术判定', model: '大模型预测胜率' };
-  setText($('#odds-title'), finished ? '最终结果' : titles[forecast?.source] ?? '实时模拟胜率');
+  const sources = { rapfi: 'Rapfi 引擎', tactic: '战术判定', model: '大模型' };
+  setText($('#odds-source'), finished ? '' : sources[forecast?.source] ?? '模拟估算');
   const line = forecast?.variation?.map((cell, ply) => {
     const black = ply % 2 === 0 ? game.turn === 1 : game.turn === 2;
     return `${black ? '黑' : '白'} ${COLUMNS[cell % SIZE]}${Math.floor(cell / SIZE) + 1}`;
