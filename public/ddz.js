@@ -502,7 +502,7 @@ export function createDdz(ctx) {
     }
     if (current.phase === 'finished' && seen.phase !== 'finished') {
       const outcome = current.outcome;
-      const won = seat === -1 ? true : outcome.deltas[seat] > 0;
+      const won = seat === -1 || (seat === current.landlord) === outcome.landlordWon;
       setTimeout(() => fx.play(won ? 'win' : 'lose'), 500);
       if (outcome.spring) {
         fx.play('spring');
@@ -625,7 +625,7 @@ export function createDdz(ctx) {
     const outcome = current.outcome;
     const watching = room.seat === -1;
     const delta = watching ? 0 : outcome.deltas[room.seat];
-    const won = !watching && delta > 0;
+    const won = !watching && (room.seat === current.landlord) === outcome.landlordWon;
     const seal = $('#ddz-result-seal');
     seal.className = `result-seal${!watching && !won ? ' lose' : ''}`;
     seal.textContent = watching ? (outcome.landlordWon ? '地' : '农') : won ? '胜' : '负';
@@ -640,14 +640,14 @@ export function createDdz(ctx) {
       <th scope="row">${escapeHTML(person?.name ?? '空位')}</th>
       <td><span class="role-tag${seat === current.landlord ? ' landlord' : ''}">${seat === current.landlord ? '地主' : '农民'}</span></td>
       <td>${current.doubled[seat] ? '×2' : '—'}</td>
-      <td class="points${outcome.deltas[seat] < 0 ? ' negative' : ''}">${scoreText(outcome.deltas[seat])}</td>
+      <td class="points">${scoreText(outcome.deltas[seat])}</td>
     </tr>`).join('');
     const factors = [`公共倍数 ×${outcome.multiplier}`];
     if (current.robs) factors.push(`抢地主 ${current.robs} 次`);
     if (current.bombs) factors.push(`炸弹 ${current.bombs} 个`);
     if (current.shown) factors.push('明牌');
     if (outcome.spring) factors.push(outcome.spring === 'spring' ? '春天' : '反春');
-    factors.push(room.ranked || allRankable(room) ? '单人封顶 64 分' : '本局不计排行');
+    factors.push(room.ranked || allRankable(room) ? '每位农民对应分值最高 64 分' : '本局不计排行');
     setText($('#ddz-result-factors'), factors.join(' · '));
     $('#ddz-result-again').hidden = watching;
     if (!ctx.anyDialogOpen()) el.result.showModal();

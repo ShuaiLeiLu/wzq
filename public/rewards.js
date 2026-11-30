@@ -3,6 +3,7 @@ export function createRewards({ $, post, escapeHTML, toast }) {
   const editor = $('#prize-editor');
   const confirm = $('#redeem-dialog');
   const message = $('#reward-message');
+  const isVoucher = prize => prize?.category === '兑换券';
   let view, account, catalog, selected, request, orders = [], revision = 0;
   const admin = () => view === 'admin';
 
@@ -24,7 +25,7 @@ export function createRewards({ $, post, escapeHTML, toast }) {
       const label = admin() ? '编辑' : p.stock === 0 ? '已兑完' : balance === null ? '登录后兑换' : balance < p.cost ? '积分不足' : '兑换';
       return `<li><div><small>${[p.name === p.category ? '' : escapeHTML(p.category), admin() ? (p.active ? '已上架' : '已下架') : ''].filter(Boolean).join(' · ')}</small>
         <b>${escapeHTML(p.name)}</b><p>${escapeHTML(p.description)}</p>
-        <small>${p.cost} 积分 / 件${p.stock === null ? '' : ` · 剩余 ${p.stock} 件`}</small></div>
+        <small>${p.cost} 积分 / 件${p.stock === null ? '' : ` · 剩余 ${p.stock} ${isVoucher(p) ? '个码' : '件'}`}</small></div>
         <button type="button" class="btn ${admin() ? 'btn-line' : 'btn-gold'}" data-prize="${p.id}" ${disabled ? 'disabled' : ''}>${label}</button></li>`;
     }).join('') || `<li>${admin() ? '还没有奖品。新增奖品后即可设置兑换积分。' : '暂无上架奖品。'}</li>`;
   }
@@ -34,9 +35,14 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     $('#order-more').hidden = !more;
     $('#order-list').innerHTML = orders.map(o => {
       const date = new Date(o.created_at).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
-      return `<li><div><b>${escapeHTML(o.name)}</b><span>${escapeHTML(o.category)} · ${o.cost} 积分 · ${o.fulfilled_at ? '已发放' : '待发放'}</span>
-        <small>#${o.id} · ${date}${admin() ? ' · 用户 ' + o.user_id : ''}</small></div>
-        ${admin() && !o.fulfilled_at ? `<button type="button" class="btn btn-line" data-fulfill="${o.id}">标记已发放</button>` : ''}</li>`;
+      const voucher = isVoucher(o);
+      const status = o.fulfilled_at ? '已发放' : (voucher ? '等待补充兑换码' : '待发放');
+      return `<li><div><b>${escapeHTML(o.name)}</b><span>${escapeHTML(o.category)} · ${o.cost} 积分 · ${status}</span>
+        <small>#${o.id} · ${date}${admin() ? ' · 用户 ' + o.user_id : ''}</small>
+        ${!admin() && o.code ? `<div class="reward-code"><code aria-label="兑换码">${escapeHTML(o.code)}</code>
+          <div><button type="button" class="text-link" data-copy-code="${o.id}">复制兑换码</button>
+          <a href="https://zhisuanapi.cn/redeem" target="_blank" rel="noopener noreferrer">去智算使用</a></div></div>` : ''}</div>
+        ${admin() && !voucher && !o.fulfilled_at ? `<button type="button" class="btn btn-line" data-fulfill="${o.id}">标记已发放</button>` : ''}</li>`;
     }).join('') || '<li>暂无兑换记录。</li>';
   }
 
@@ -74,10 +80,10 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     page.hidden = !view;
     catalog = null;
     orders = [];
-    if (!view) return;
     $('#prize-section').hidden = $('#order-section').hidden = $('#reward-balance').hidden = true;
     $('#prize-list').replaceChildren();
     $('#order-list').replaceChildren();
+    if (!view) return;
     $('#reward-title').textContent = admin() ? '奖品管理' : '积分兑换';
     $('#reward-subtitle').textContent = admin() ? '设置奖品类型、库存和每件所需积分。' : '三款游戏共用积分，余额永久保留。';
     $('#orders-title').textContent = admin() ? '用户兑换记录' : '我的兑换记录';
@@ -92,16 +98,26 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     $('#editor-title').textContent = p ? '编辑奖品' : '新增奖品';
     $('#prize-name').value = p && p.name !== p.category ? p.name : '';
     $('#prize-category').value = p?.category ?? '';
-    $('#prize-types').innerHTML = [...new Set(catalog.prizes.map(item => item.category))]
+    $('#prize-types').innerHTML = [...new Set(['兑换券', ...catalog.prizes.map(item => item.category)])]
       .map(category => `<option value="${escapeHTML(category)}"></option>`).join('');
     $('#prize-desc').value = p?.description ?? '';
     $('#prize-cost').value = p?.cost ?? '';
     $('#prize-stock').value = p?.stock ?? '';
+    $('#prize-codes').value = '';
+    showFulfillmentFields();
     $('#prize-active').checked = p?.active ?? true;
     $('#prize-error').hidden = true;
     editor.showModal();
     $('#prize-category').focus();
   }
+
+  function showFulfillmentFields() {
+    const voucher = $('#prize-category').value.trim() === '兑换券';
+    $('#prize-stock-field').hidden = voucher;
+    $('#prize-code-field').hidden = !voucher;
+  }
+  $('#prize-category').addEventListener('input', showFulfillmentFields);
+  editor.addEventListener('close', () => { $('#prize-codes').value = ''; });
 
   // Keep the same request if a response is lost, including after a reload.
   function requestKey(p) { return `reward-request-${account.id}-${p.id}-${p.cost}`; }
@@ -146,7 +162,7 @@ export function createRewards({ $, post, escapeHTML, toast }) {
       await refresh();
     } catch (error) {
       if (current !== revision) return;
-      if (error.status === 409) {
+      if (error.status === 409 && dialog === confirm) {
         dialog.close();
         toast(error.message);
         await refresh();
@@ -158,20 +174,35 @@ export function createRewards({ $, post, escapeHTML, toast }) {
   }
 
   $('#prize-form').onsubmit = e => submit(e, editor, $('#prize-error'), async () => {
-    await post('/api/admin/prizes', {
-      id: selected?.id, version: selected?.version, name: $('#prize-name').value, category: $('#prize-category').value,
+    const category = $('#prize-category').value.trim();
+    const codes = category === '兑换券' ? $('#prize-codes').value.split(/\r?\n/).map(code => code.trim()).filter(Boolean) : [];
+    const result = await post('/api/admin/prizes', {
+      id: selected?.id, version: selected?.version, name: $('#prize-name').value, category, codes,
       description: $('#prize-desc').value, cost: $('#prize-cost').valueAsNumber,
       stock: $('#prize-stock').value === '' ? null : $('#prize-stock').valueAsNumber, active: $('#prize-active').checked
     });
+    const skipped = codes.length - result.imported;
+    if (codes.length) return `奖品已保存，新增 ${result.imported} 个兑换码${skipped > 0 ? `，跳过 ${skipped} 个重复码` : ''}。`;
     return '奖品设置已保存。';
   });
   $('#redeem-form').onsubmit = e => submit(e, confirm, $('#redeem-error'), async () => {
     const key = requestKey(selected);
+    const voucher = isVoucher(selected);
     const receipt = await post('/api/rewards/redeem', { prize: selected.id, cost: selected.cost, request });
     try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
-    return `兑换成功，订单 #${receipt.id}。`;
+    return voucher ? '兑换成功，请在「我的兑换记录」里复制兑换码。' : `兑换成功，订单 #${receipt.id}。`;
   });
   $('#order-list').addEventListener('click', async event => {
+    const copy = event.target.closest('button[data-copy-code]');
+    if (copy) {
+      const code = orders.find(o => o.id === Number(copy.dataset.copyCode))?.code;
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        toast('已复制兑换码。');
+      } catch { toast('请选中兑换码后手动复制。'); }
+      return;
+    }
     const button = event.target.closest('button[data-fulfill]');
     if (!button || button.disabled) return;
     button.disabled = true;

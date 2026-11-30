@@ -122,6 +122,8 @@ pub struct Prize {
     cost: i32,
     stock: Option<i32>,
     active: bool,
+    #[serde(default)]
+    codes: Vec<String>,
 }
 
 pub async fn save(
@@ -130,8 +132,9 @@ pub async fn save(
     Json(p): Json<Prize>,
 ) -> Result<Response, ApiError> {
     admin(&app, &headers)?;
+    let category = p.category.trim();
     if p.name.trim().chars().count() > 80
-        || !(1..=40).contains(&p.category.trim().chars().count())
+        || !(1..=40).contains(&category.chars().count())
         || p.description.chars().count() > 500
         || p.cost < 1
         || p.stock.is_some_and(|stock| stock < 0)
@@ -142,13 +145,37 @@ pub async fn save(
             "请检查奖品类型、兑换积分和库存。",
         ));
     }
+    let codes: Vec<_> = p
+        .codes
+        .iter()
+        .map(|code| code.trim())
+        .filter(|code| !code.is_empty())
+        .collect();
+    if codes.len() > 200
+        || codes.iter().any(|code| {
+            code.chars().count() > 128
+                || code.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        })
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "每次最多录入 200 个兑换码。每行一个，每个最多 128 字符。",
+        ));
+    }
+    if !codes.is_empty() && category != "兑换券" {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "只有兑换券类型可以录入兑换码。",
+        ));
+    }
     let name = if p.name.trim().is_empty() {
-        p.category.trim()
+        category
     } else {
         p.name.trim()
     };
-    change(&app, "/rpc/save_prize", json!({"p_id":p.id,"p_version":p.version,"p_name":name,
-        "p_category":p.category.trim(),"p_description":p.description.trim(),"p_cost":p.cost,"p_stock":p.stock,"p_active":p.active})).await
+    change(&app, "/rpc/save_prize_with_codes", json!({"p_id":p.id,"p_version":p.version,"p_name":name,
+        "p_category":category,"p_description":p.description.trim(),"p_cost":p.cost,"p_stock":p.stock,
+        "p_active":p.active,"p_codes":codes})).await
 }
 
 #[derive(Deserialize)]

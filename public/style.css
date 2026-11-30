@@ -981,4 +981,7 @@ input::placeholder { color: #8b8270; }
 .reward-notice { margin: 14px 0; }
 .reward-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .reward-fields input { width: 100%; }
-#prize-desc { width: 100%; font: inherit; resize: vertical; border: 1px solid var(--line-mid); border-radius: 10px; padding: 10px 12px; }
+#prize-desc, #prize-codes { width: 100%; font: inherit; resize: vertical; border: 1px solid var(--line-mid); border-radius: 10px; padding: 10px 12px; }
+.reward-code { display: grid; gap: 6px; margin-top: 10px; }
+.reward-code code { width: fit-content; display: block; padding: 4px 8px; border-radius: 6px; background: var(--soft); overflow-wrap: anywhere; user-select: all; }
+.reward-code div { display: flex; flex-wrap: wrap; column-gap: 14px; }

@@ -47,7 +47,7 @@ BEGIN
     INSERT INTO wzq_private.ddz_daily_scores AS scores (day, user_id, name, games, wins, points)
     SELECT match_day, (player->>'id')::bigint, max(player->>'name'), count(*)::integer,
         count(*) FILTER (WHERE (player->>'won')::boolean)::integer,
-        sum((player->>'delta')::bigint)
+        sum(CASE WHEN (player->>'won')::boolean THEN greatest((player->>'delta')::bigint, 0) ELSE 0 END)
     FROM jsonb_array_elements(p_players) AS players(player)
     WHERE player <> 'null'::jsonb
     GROUP BY (player->>'id')::bigint

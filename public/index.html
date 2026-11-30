@@ -630,10 +630,15 @@
   <dialog id="prize-editor" class="modal" aria-labelledby="editor-title">
     <form id="prize-form" class="modal-body">
       <div class="modal-head"><h2 id="editor-title">新增奖品</h2><button class="icon-btn" type="button" data-dismiss aria-label="关闭">×</button></div>
-      <div class="field"><label for="prize-category">奖品类型</label><input id="prize-category" list="prize-types" maxlength="40" placeholder="例如：兑换券、棋谱手册" required><datalist id="prize-types"></datalist></div>
+      <div class="field"><label for="prize-category">奖品类型</label><input id="prize-category" list="prize-types" maxlength="40" placeholder="例如：兑换券、棋谱手册" required><datalist id="prize-types"><option value="兑换券"></option></datalist></div>
       <div class="reward-fields">
         <div class="field"><label for="prize-cost">每件所需积分</label><input id="prize-cost" type="number" min="1" max="2147483647" step="1" required></div>
-        <div class="field"><label for="prize-stock">剩余库存（件）</label><input id="prize-stock" type="number" min="0" max="2147483647" step="1" placeholder="不限"></div>
+        <div class="field" id="prize-stock-field"><label for="prize-stock">剩余库存（件）</label><input id="prize-stock" type="number" min="0" max="2147483647" step="1" placeholder="不限"></div>
+      </div>
+      <div class="field" id="prize-code-field" hidden>
+        <label for="prize-codes">录入兑换码</label>
+        <textarea id="prize-codes" rows="4" maxlength="26000" autocomplete="off" spellcheck="false" aria-describedby="prize-code-help" placeholder="粘贴未使用的兑换码，每行一个"></textarea>
+        <small id="prize-code-help">库存按剩余兑换码计算，每次最多录入 200 个。<a href="https://zhisuanapi.cn/admin/redeem" target="_blank" rel="noopener noreferrer">去智算后台生成兑换码</a></small>
       </div>
       <div class="field"><label for="prize-name">奖品名称（选填）</label><input id="prize-name" maxlength="80" placeholder="默认使用奖品类型"></div>
       <div class="field"><label for="prize-desc">奖品说明（选填）</label><textarea id="prize-desc" rows="3" maxlength="500"></textarea></div>

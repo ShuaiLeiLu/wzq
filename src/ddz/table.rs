@@ -449,9 +449,11 @@ impl Table {
         let mut deltas = [0i64; 3];
         for farmer in (0..3).filter(|&s| s != landlord) {
             let amount = (common * factor(landlord) * factor(farmer)).min(CAP);
-            let signed = if landlord_won { amount } else { -amount };
-            deltas[landlord] += signed;
-            deltas[farmer] -= signed;
+            if landlord_won {
+                deltas[landlord] += amount;
+            } else {
+                deltas[farmer] = amount;
+            }
         }
         let outcome = self.outcome.as_mut().expect("just set");
         outcome.multiplier = common;
@@ -648,18 +650,22 @@ mod tests {
     }
 
     #[test]
-    fn bots_finish_many_deals_with_balanced_scores() {
+    fn bots_finish_many_deals_with_points_for_winners() {
         for _ in 0..300 {
             let mut table = Table::new(0);
             assert_eq!(table.hands.iter().map(Vec::len).sum::<usize>(), 51);
             run_bots(&mut table);
             assert_eq!(table.phase, Phase::Finished);
             let outcome = table.outcome.as_ref().unwrap();
-            assert_eq!(outcome.deltas.iter().sum::<i64>(), 0);
             assert!(table.hands[outcome.winner].is_empty());
             let landlord = table.landlord.unwrap();
             assert_eq!(outcome.landlord_won, outcome.winner == landlord);
-            assert!(outcome.deltas.iter().all(|d| d.abs() <= 2 * CAP));
+            for (seat, &points) in outcome.deltas.iter().enumerate() {
+                let won = (seat == landlord) == outcome.landlord_won;
+                let cap = if seat == landlord { 2 * CAP } else { CAP };
+                assert!((0..=cap).contains(&points));
+                assert_eq!(points > 0, won);
+            }
             assert_eq!(
                 table.played_cards.len() + table.hands.iter().map(Vec::len).sum::<usize>(),
                 54
@@ -752,7 +758,7 @@ mod tests {
         assert_eq!(outcome.spring, Some("spring"));
         // Common ×4 (明牌, spring); landlord doubled ×2; farmer 1 doubled ×2.
         assert_eq!(outcome.multiplier, 4);
-        assert_eq!(outcome.deltas, [16 + 8, -16, -8]);
+        assert_eq!(outcome.deltas, [16 + 8, 0, 0]);
     }
 
     #[test]
