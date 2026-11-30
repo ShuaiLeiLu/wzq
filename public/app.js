@@ -1058,11 +1058,12 @@ function setAuthStep(step) {
 }
 
 function openAuth() {
-  $('#issuer-entry').hidden = location.origin !== 'https://wzq.zhisuanapi.cn' || window.top !== window.self;
+  const issuerEntry = $('#issuer-entry');
+  issuerEntry.hidden = location.origin !== 'https://wzq.zhisuanapi.cn' || window.top !== window.self;
   for (const node of [el.dialog, el.ranking, el.result]) if (node.open) node.close();
   setAuthStep('credentials');
   el.auth.showModal();
-  el.authEmail.focus();
+  (issuerEntry.hidden ? el.authEmail : issuerEntry).focus();
 }
 
 function openRanking() {

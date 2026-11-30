@@ -8,6 +8,8 @@ use axum::{
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
+const GAME_MENU: &str = "/custom/4037b0897bf6a4e8";
+
 use crate::game::Profile;
 
 pub struct ApiError(pub StatusCode, pub &'static str);
@@ -47,6 +49,15 @@ impl Sub2Api {
 
     pub fn is_issuer_page(&self, referer: &str) -> bool {
         Url::parse(referer).is_ok_and(|url| url.origin() == self.origin.origin())
+    }
+
+    pub fn game_menu(&self) -> Url {
+        self.origin.join(GAME_MENU).expect("valid game menu URL")
+    }
+
+    pub fn is_game_menu(&self, source: &str) -> bool {
+        Url::parse(source)
+            .is_ok_and(|url| url.origin() == self.origin.origin() && url.path() == GAME_MENU)
     }
 
     async fn request(

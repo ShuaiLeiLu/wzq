@@ -441,7 +441,28 @@ async fn page(
     uri: axum::http::Uri,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    let previous = cookie(&headers);
+    let navigation = method == axum::http::Method::GET
+        && headers
+            .get("sec-fetch-mode")
+            .is_some_and(|value| value == "navigate");
+    let document = navigation
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|value| value == "document");
     let Some(credential) = query.get("token") else {
+        if document
+            && uri.path() == "/"
+            && !query.contains_key("guest")
+            && !query.contains_key("room")
+            && headers
+                .get(header::HOST)
+                .is_some_and(|host| host == "wzq.zhisuanapi.cn")
+            && can_sign_in(peer, &headers)
+            && app.store.lock().unwrap().account_id(previous).is_none()
+        {
+            return game_redirect(app.auth.game_menu().as_str());
+        }
         return asset(
             "text/html; charset=utf-8",
             include_bytes!("../public/index.html"),
@@ -458,14 +479,8 @@ async fn page(
             params.push("view=watch".into());
         }
     }
-    let previous = cookie(&headers);
-    let trusted_entry = method == axum::http::Method::GET
-        && headers
-            .get("sec-fetch-mode")
-            .is_some_and(|v| v == "navigate")
-        && headers
-            .get("sec-fetch-dest")
-            .is_some_and(|v| v == "iframe" || v == "document")
+    let iframe = navigation && headers.get("sec-fetch-dest").is_some_and(|v| v == "iframe");
+    let trusted_entry = (document || iframe)
         && can_sign_in(peer, &headers)
         && headers
             .get(header::REFERER)
@@ -505,6 +520,16 @@ async fn page(
             Err(_) => params.push("signin=unavailable".into()),
         }
     } else if app.store.lock().unwrap().account_id(previous).is_none() {
+        // Sub2API's new-tab link uses noreferrer. Send it back to the
+        // verified portal entry instead of accepting a token with no origin.
+        if document
+            && !headers.contains_key(header::REFERER)
+            && query
+                .get("src_url")
+                .is_some_and(|source| app.auth.is_game_menu(source))
+        {
+            return game_redirect(app.auth.game_menu().as_str());
+        }
         params.push("signin=issuer".into());
     }
     let mut path = uri.path().to_owned();
@@ -512,13 +537,18 @@ async fn page(
         path.push('?');
         path.push_str(&params.join("&"));
     }
-    let mut response = axum::response::Redirect::to(&path).into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let mut response = game_redirect(&path);
     if let Some((token, ttl)) = new_cookie {
         set_account_cookie(&mut response, &token, ttl);
     }
+    response
+}
+
+fn game_redirect(url: &str) -> Response {
+    let mut response = axum::response::Redirect::to(url).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
 
