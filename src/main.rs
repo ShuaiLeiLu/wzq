@@ -5,6 +5,7 @@ mod game;
 mod go;
 mod history;
 mod junqi;
+mod points;
 mod prediction;
 mod ranking;
 mod rapfi;
@@ -493,9 +494,7 @@ async fn page(
         match app.auth.verified_profile(credential).await {
             Ok(profile) => {
                 let mut store = app.store.lock().unwrap();
-                if store.account_profile(previous).map(|p| (p.id, p.admin))
-                    != Some((profile.id, profile.admin))
-                {
+                if store.account_profile(previous) != Some(&profile) {
                     match store.establish_account(None, previous, profile) {
                         Ok(token) => new_cookie = Some((token, ACCOUNT_SECONDS)),
                         Err(error) => {
@@ -576,6 +575,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut store = Store::new();
     let archive = history::Archive::open()?;
     store.accounts = accounts::Accounts::open(archive.sessions_dir())?;
+    for (profile, issued_at) in store.accounts.active_profiles() {
+        archive.register_account(profile, issued_at);
+    }
     store.archive = Some(archive.clone());
     let app = App {
         store: Arc::new(Mutex::new(store)),
@@ -658,6 +660,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/rewards", get(page))
         .route("/admin", get(page))
         .route(
+            "/points.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_bytes!("../public/points.js"),
+                )
+            }),
+        )
+        .route(
             "/rewards.js",
             get(|| async {
                 asset(
@@ -675,6 +686,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/admin/orders", get(rewards::admin_orders))
         .route("/api/admin/fulfill", post(rewards::fulfill))
+        .route("/api/points/rules", get(points::rules))
+        .route("/api/admin/points/rules", post(points::save_rule))
+        .route("/api/admin/points/users", get(points::users))
+        .route(
+            "/api/admin/points/users/{id}/adjustments",
+            get(points::adjustments).post(points::adjust),
+        )
+        .route(
+            "/api/admin/score-reviews",
+            get(rewards::score_reviews).post(rewards::review_score),
+        )
         .route(
             "/licenses/gamenest",
             get(|| async {

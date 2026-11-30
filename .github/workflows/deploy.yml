@@ -26,6 +26,7 @@ jobs:
         run: |
           node --check public/app.js
           node --check public/rewards.js
+          node --check public/points.js
           node --test tests/winrate.test.cjs
           node --check public/go.js
           node --check public/junqi.js

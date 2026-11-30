@@ -139,7 +139,7 @@ impl Game {
             } else {
                 "白棋获胜"
             },
-            json!({"winner":winner, "reason":reason, "score":p.score}),
+            json!({"winner":winner, "reason":reason, "score":p.score,"placements":self.positions.len()-1}),
         );
     }
 

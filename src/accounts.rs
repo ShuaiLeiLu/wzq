@@ -78,6 +78,14 @@ impl Accounts {
             .map(|a| &a.profile)
     }
 
+    pub fn active_profiles(&self) -> impl Iterator<Item = (&Profile, u64)> {
+        let time = now();
+        self.records
+            .values()
+            .filter(move |a| a.expires > time)
+            .map(|a| (&a.profile, a.expires.saturating_sub(ACCOUNT_SECONDS) * 1000))
+    }
+
     pub fn issue(&mut self, profile: Profile) -> io::Result<String> {
         let token = random_token(32);
         let key = cookie_key(&token);

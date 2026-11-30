@@ -16,7 +16,8 @@ BEGIN
     SELECT jsonb_agg(jsonb_build_object(
         'match',jsonb_build_object('id',md5(random()::text),'game',game,'start',ts*1000,'instance','test','players','[]'::jsonb),
         'seq',1,'at',ts*1000,'status','finished','action','测试结算','rankedPlayers',
-        CASE game WHEN 'ddz' THEN jsonb_build_array(players->0,jsonb_build_object('id',uid+1,'name','黑棋'),null)
+        CASE game WHEN 'ddz' THEN jsonb_build_array(players->0,jsonb_build_object('id',uid+1,'name','黑棋'),
+            jsonb_build_object('id',uid+2,'name','第三位玩家'))
             WHEN 'go' THEN jsonb_build_array(jsonb_build_object('id',uid+1,'name','黑棋'),players->0)
             ELSE jsonb_build_array(players->0,jsonb_build_object('id',uid+1,'name','黑棋')) END,
         'detail',CASE WHEN game='ddz' THEN '{"landlord":0,"winnerSeat":0,"deltas":[4,-2,-2]}'::jsonb

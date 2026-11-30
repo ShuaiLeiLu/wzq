@@ -635,7 +635,7 @@ export function createDdz(ctx) {
     const lastPlay = current.acts[outcome.winner];
     const winnerName = room.seats[outcome.winner]?.name || roleOf(room, outcome.winner);
     const lastCards = lastPlay.cards.map(card => RANKS[rankOf(card)]).join(' ');
-    setText($('#ddz-result-copy'), `${winnerName} 打出最后一手${lastPlay.text}（${lastCards}），手牌已出完。${watching ? '' : `本局 ${scoreText(delta)} 分。`}`);
+    setText($('#ddz-result-copy'), `${winnerName} 打出最后一手${lastPlay.text}（${lastCards}），手牌已出完。${watching ? '' : `你的牌局分为 ${scoreText(delta)}。`}`);
     $('#ddz-result-rows').innerHTML = room.seats.map((person, seat) => `<tr class="${seat === room.seat ? 'me' : ''}">
       <th scope="row">${escapeHTML(person?.name ?? '空位')}</th>
       <td><span class="role-tag${seat === current.landlord ? ' landlord' : ''}">${seat === current.landlord ? '地主' : '农民'}</span></td>
@@ -647,7 +647,7 @@ export function createDdz(ctx) {
     if (current.bombs) factors.push(`炸弹 ${current.bombs} 个`);
     if (current.shown) factors.push('明牌');
     if (outcome.spring) factors.push(outcome.spring === 'spring' ? '春天' : '反春');
-    factors.push(room.ranked || allRankable(room) ? '每位农民对应分值最高 64 分' : '本局不计排行');
+    factors.push(room.ranked || allRankable(room) ? '计分对局按牌局分乘以积分底分' : '本局不计排行');
     setText($('#ddz-result-factors'), factors.join(' · '));
     $('#ddz-result-again').hidden = watching;
     if (!ctx.anyDialogOpen()) el.result.showModal();

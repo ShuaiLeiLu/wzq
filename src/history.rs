@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 use crate::{
     App,
     auth::ApiError,
-    game::random_token,
+    game::{Profile, random_token},
     ranking::{Leaderboard, RankedPlayer},
 };
 
-fn timestamp() -> u64 {
+pub(crate) fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -72,6 +72,20 @@ impl Archive {
         #[cfg(unix)]
         File::open(self.dir.as_ref())?.sync_all()?;
         Ok(())
+    }
+
+    fn enqueue(&self, name: String, event: Value) {
+        if let Err(error) = self.save(&name, &event) {
+            eprintln!("history outbox: {error}");
+            self.unsaved.lock().unwrap().push((name, event));
+        }
+    }
+
+    pub fn register_account(&self, profile: &Profile, at: u64) {
+        self.enqueue(
+            format!("account-{}.json", random_token(16)),
+            json!({"account":{"id":profile.id,"name":profile.username},"at":at}),
+        );
     }
 
     fn batch(&self) -> io::Result<Vec<(PathBuf, Value)>> {
@@ -198,10 +212,7 @@ impl Journal {
         }
         let name = format!("{}-{:06}.json", log.id, log.seq);
         log.seq += 1;
-        if let Err(error) = log.archive.save(&name, &event) {
-            eprintln!("game history spool: {error}");
-            log.archive.unsaved.lock().unwrap().push((name, event));
-        }
+        log.archive.enqueue(name, event);
     }
 }
 
@@ -213,7 +224,7 @@ pub struct HistoryQuery {
     pub before: Option<String>,
 }
 
-fn valid_id(value: &str) -> bool {
+pub(crate) fn valid_id(value: &str) -> bool {
     value.len() == 32
         && value
             .bytes()

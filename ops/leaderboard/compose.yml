@@ -13,6 +13,7 @@ services:
       - ./champion.sql:/docker-entrypoint-initdb.d/020-champion.sql:ro
       - ./history.sql:/docker-entrypoint-initdb.d/040-history.sql:ro
       - ./rewards.sql:/docker-entrypoint-initdb.d/050-rewards.sql:ro
+      - ./fair_play.sql:/docker-entrypoint-initdb.d/060-fair-play.sql:ro
       - ./ddz.sql:/docker-entrypoint-initdb.d/030-ddz.sql:ro
       - ./schema.sql:/opt/wzq/schema.sql:ro
     healthcheck:

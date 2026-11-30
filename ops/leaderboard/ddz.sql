@@ -18,11 +18,10 @@ CREATE TABLE IF NOT EXISTS wzq_private.ddz_daily_scores (
 
 -- p_players holds three entries, one per seat: null for a guest, otherwise
 -- {"id", "name", "delta", "won"}.
-CREATE OR REPLACE FUNCTION wzq_api.record_ddz_match(
-    p_id text, p_finished_at bigint, p_players jsonb
+CREATE OR REPLACE FUNCTION wzq_private.record_ddz_match(
+    p_id text, p_finished_at bigint, p_players jsonb, p_base_points integer
 ) RETURNS void
 LANGUAGE plpgsql
-SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
 DECLARE
@@ -47,16 +46,24 @@ BEGIN
     INSERT INTO wzq_private.ddz_daily_scores AS scores (day, user_id, name, games, wins, points)
     SELECT match_day, (player->>'id')::bigint, max(player->>'name'), count(*)::integer,
         count(*) FILTER (WHERE (player->>'won')::boolean)::integer,
-        sum(CASE WHEN (player->>'won')::boolean THEN greatest((player->>'delta')::bigint, 0) ELSE 0 END)
+        sum(CASE WHEN (player->>'won')::boolean
+            THEN greatest((player->>'delta')::bigint, 0) * p_base_points ELSE 0 END)
     FROM jsonb_array_elements(p_players) AS players(player)
     WHERE player <> 'null'::jsonb
     GROUP BY (player->>'id')::bigint
+    ORDER BY (player->>'id')::bigint
     ON CONFLICT (day, user_id) DO UPDATE SET
         name = EXCLUDED.name,
         games = scores.games + EXCLUDED.games,
         wins = scores.wins + EXCLUDED.wins,
         points = scores.points + EXCLUDED.points;
 END;
+$$;
+
+CREATE OR REPLACE FUNCTION wzq_api.record_ddz_match(
+    p_id text, p_finished_at bigint, p_players jsonb
+) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT wzq_private.record_ddz_match(p_id, p_finished_at, p_players, 1)
 $$;
 
 CREATE OR REPLACE FUNCTION wzq_api.ddz_daily_leaderboard(p_viewer bigint) RETURNS jsonb

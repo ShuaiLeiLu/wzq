@@ -1,7 +1,7 @@
 export const GO_COLUMNS = 'ABCDEFGHJKLMNOPQRST';
 export const GO_SIZE = GO_COLUMNS.length;
 export const GO_FACTS = '围棋 · 19 路 · 白方加 7.5 点';
-export const GO_RULES = '<p>19 路分先对局，黑棋先行，每手不限时。</p><ul><li>棋子上下左右相连成块。相邻的空点是气，落子后先提掉对方无气的棋块。禁止自杀和重复之前的盘面。</li><li>轮到你时可以停一手。双方连续停一手后进入数子，点击棋块可标记或取消死子。对死活有争议时，任一方都可以选择继续对弈。</li><li>双方确认同一盘面后结算。每颗活子和每个仅由己方围住的空点各计 1 点，双方共围的空点不计。白方加 7.5 点，总点数多者胜。</li><li>可以中途认输。断线后保留座位 45 秒，超时离开判负。</li><li>开局时已登录的棋手，胜局获得 10 积分，负局记 0 分。积分计入永久余额与每日总榜，胜负场次照常统计。</li></ul><p>对局模块来自 GameNest。<a href="/licenses/gamenest" target="_blank" rel="noopener">开源许可</a></p>';
+export const GO_RULES = '<p>19 路分先对局，黑棋先行，每手不限时。</p><ul><li>棋子上下左右相连成块。相邻的空点是气，落子后先提掉对方无气的棋块。禁止自杀和重复之前的盘面。</li><li>轮到你时可以停一手。双方连续停一手后进入数子，点击棋块可标记或取消死子。对死活有争议时，任一方都可以选择继续对弈。</li><li>双方确认同一盘面后结算。每颗活子和每个仅由己方围住的空点各计 1 点，双方共围的空点不计。白方加 7.5 点，总点数多者胜。</li><li>可以中途认输。断线后保留座位 45 秒，超时离开判负。</li><li>开局时已登录的棋手，胜局按当前规则获得积分，负局记 0 分。积分计入永久余额与每日总榜，胜负场次照常统计。</li></ul><p>对局模块来自 GameNest。<a href="/licenses/gamenest" target="_blank" rel="noopener">开源许可</a></p>';
 
 export function goCoordinate(index) {
   return GO_COLUMNS[index % GO_SIZE] + (GO_SIZE - Math.floor(index / GO_SIZE));

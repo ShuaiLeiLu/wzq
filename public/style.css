@@ -140,12 +140,12 @@ input::placeholder { color: #8b8270; }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
-.field input {
+.field input, .field select {
   height: 48px; padding: 0 14px; border-radius: 12px;
   border: 1px solid var(--line-mid); background: var(--soft); font-size: 15px; outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
-.field input:focus { border-color: var(--gold); background: var(--card); box-shadow: 0 0 0 4px rgba(212, 176, 106, 0.2); }
+.field input:focus, .field select:focus { border-color: var(--gold); background: var(--card); box-shadow: 0 0 0 4px rgba(212, 176, 106, 0.2); }
 .field input[readonly] { color: var(--ink-2); }
 .field-error { padding: 8px 12px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: 13px; }
 
@@ -992,6 +992,8 @@ input::placeholder { color: #8b8270; }
 .reward-list li { padding-block: 15px; border-top: 1px solid var(--line); }
 .reward-list li > div { min-width: 0; overflow-wrap: anywhere; }
 .reward-list li > button { flex-shrink: 0; }
+#score-review-list li { flex-wrap: wrap; }
+#score-review-list .reward-toolbar { flex-wrap: wrap; margin-top: 0; }
 .reward-list b, .reward-list small { display: block; }
 .reward-list p { color: var(--ink-2); white-space: pre-line; }
 .reward-notice:empty { display: none; }
@@ -1002,6 +1004,15 @@ input::placeholder { color: #8b8270; }
 .reward-code { display: grid; gap: 6px; margin-top: 10px; }
 .reward-code code { width: fit-content; display: block; padding: 4px 8px; border-radius: 6px; background: var(--soft); overflow-wrap: anywhere; user-select: all; }
 .reward-code div { display: flex; flex-wrap: wrap; column-gap: 14px; }
+.point-search, .point-rule { display: flex; align-items: end; gap: 10px; }
+.point-search .field, .point-rule .field { flex: 1; min-width: 0; margin: 0; }
+.point-search { max-width: 440px; margin-bottom: 14px; }
+.point-rule-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px; margin-top: 14px; }
+.point-search .btn, .point-rule .btn { min-height: 44px; }
+#point-adjust-form { display: grid; gap: 12px; }
+.point-log { margin-top: 16px; }
+.point-log .reward-list { max-height: 220px; overflow-y: auto; }
+.point-log h3 { font-size: 1rem; }
 
 /* Chinese chess uses the intersection spacing of a 9 × 10 board. */
 .xiangqi-board, .xiangqi-art { aspect-ratio: 9 / 10; }

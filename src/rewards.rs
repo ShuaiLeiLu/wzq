@@ -17,7 +17,7 @@ fn member(app: &App, headers: &HeaderMap) -> Result<u64, ApiError> {
     viewer(app, headers).ok_or(ApiError(StatusCode::UNAUTHORIZED, "请先登录智算账号。"))
 }
 
-fn admin(app: &App, headers: &HeaderMap) -> Result<u64, ApiError> {
+pub(crate) fn admin(app: &App, headers: &HeaderMap) -> Result<u64, ApiError> {
     let store = app.store.lock().unwrap();
     let profile = store.account_profile(cookie(headers)).ok_or(ApiError(
         StatusCode::UNAUTHORIZED,
@@ -29,13 +29,13 @@ fn admin(app: &App, headers: &HeaderMap) -> Result<u64, ApiError> {
     ))
 }
 
-async fn rpc(app: &App, path: &str, data: Value) -> Result<Value, ApiError> {
+pub(crate) async fn rpc(app: &App, path: &str, data: Value) -> Result<Value, ApiError> {
     let unavailable = ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
         "积分服务暂时不可用，请稍后重试。",
     );
     let response = app.leaderboard.rpc(path, data).await.map_err(|err| {
-        eprintln!("rewards RPC {path}: {err}");
+        eprintln!("points RPC {path}: {err}");
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "积分服务暂时不可用，请稍后重试。",
@@ -102,7 +102,7 @@ pub async fn admin_orders(
     order_page(&app, None, page).await
 }
 
-async fn change(app: &App, path: &str, params: Value) -> Result<Response, ApiError> {
+pub(crate) async fn change(app: &App, path: &str, params: Value) -> Result<Response, ApiError> {
     let data = rpc(app, path, params).await?;
     let status = if data.get("error").is_some() {
         StatusCode::CONFLICT
@@ -110,6 +110,37 @@ async fn change(app: &App, path: &str, params: Value) -> Result<Response, ApiErr
         StatusCode::OK
     };
     Ok((status, Json(data)).into_response())
+}
+
+pub async fn score_reviews(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    admin(&app, &headers)?;
+    Ok(Json(rpc(&app, "/rpc/score_reviews", json!({})).await?))
+}
+
+#[derive(Deserialize)]
+pub struct ScoreReview {
+    id: String,
+    approve: bool,
+}
+
+pub async fn review_score(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(review): Json<ScoreReview>,
+) -> Result<Response, ApiError> {
+    let user = admin(&app, &headers)?;
+    if !crate::history::valid_id(&review.id) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "对局编号无效。"));
+    }
+    change(
+        &app,
+        "/rpc/review_score",
+        json!({"p_id":review.id,"p_admin":user,"p_approve":review.approve}),
+    )
+    .await
 }
 
 #[derive(Deserialize)]

@@ -78,7 +78,7 @@ function eventText(event, match) {
   if (d.multiplier) parts.push(d.multiplier + ' 倍');
   if (d.spring) parts.push(d.spring === 'spring' ? '春天' : '反春');
   if (d.counts) parts.push(match.players.map((name, seat) => name + ' 剩 ' + d.counts[seat] + ' 张').join('，'));
-  if (d.deltas) parts.push('结算分 ' + d.deltas.map(n => n > 0 ? '+' + n : n).join(' / '));
+  if (d.deltas) parts.push('牌局分 ' + d.deltas.map(n => n > 0 ? '+' + n : n).join(' / '));
   return parts.filter(Boolean).join(' · ');
 }
 
@@ -114,7 +114,7 @@ async function load() {
   request?.abort();
   const current = new AbortController();
   request = current;
-  back.hidden = !matchId;
+  back.hidden = !matchId || !filters;
   prev.hidden = Boolean(matchId) || pages.length < 2;
   next.hidden = true;
   listTitle.hidden = Boolean(matchId);
@@ -155,6 +155,17 @@ export function openHistory(game, room, name) {
   toggle.setAttribute('aria-expanded', 'false');
   dialog.showModal();
   search();
+}
+
+export function openHistoryMatch(id) {
+  delete dialog.dataset.game;
+  delete dialog.dataset.room;
+  document.querySelector('#history-context').textContent = '';
+  filters = null;
+  pages = [null];
+  matchId = id;
+  dialog.showModal();
+  load();
 }
 
 toggle.addEventListener('click', () => {

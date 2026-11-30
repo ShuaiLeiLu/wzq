@@ -31,7 +31,7 @@ const HANDICAP_LABELS: [&str; 4] = ["不让", "让先", "让二子", "让三子"
 pub const ACCOUNT_SECONDS: u64 = 12 * 60 * 60;
 type Failure = &'static str;
 
-#[derive(Clone, serde::Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub struct Profile {
     pub id: u64,
     pub username: String,
@@ -660,6 +660,10 @@ impl Store {
         }
         if let Some(player) = player {
             self.apply_account(player, &cookie_key(&token));
+        }
+        if let (Some(archive), Some(profile)) = (&self.archive, self.account_profile(Some(&token)))
+        {
+            archive.register_account(profile, crate::history::timestamp());
         }
         self.publish(None);
         Ok(token)

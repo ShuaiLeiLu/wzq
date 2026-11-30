@@ -15,6 +15,7 @@ services:
       - ./ops/leaderboard/champion.sql:/docker-entrypoint-initdb.d/020-champion.sql:ro
       - ./ops/leaderboard/history.sql:/docker-entrypoint-initdb.d/040-history.sql:ro
       - ./ops/leaderboard/rewards.sql:/docker-entrypoint-initdb.d/050-rewards.sql:ro
+      - ./ops/leaderboard/fair_play.sql:/docker-entrypoint-initdb.d/060-fair-play.sql:ro
       - ./ops/leaderboard/ddz.sql:/docker-entrypoint-initdb.d/030-ddz.sql:ro
       - ./ops/leaderboard/schema.sql:/opt/wzq/schema.sql:ro
     healthcheck:

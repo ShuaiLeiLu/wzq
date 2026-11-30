@@ -6,12 +6,50 @@ ALTER TABLE wzq_private.daily_scores ADD COLUMN IF NOT EXISTS points bigint;
 UPDATE wzq_private.daily_scores SET points = wins::bigint - losses WHERE points IS NULL;
 ALTER TABLE wzq_private.daily_scores ALTER COLUMN points SET NOT NULL;
 
+CREATE TABLE IF NOT EXISTS wzq_private.game_point_rules (
+    game text NOT NULL CHECK (game IN ('gomoku','go','xiangqi','junqi','ddz')),
+    effective_at bigint NOT NULL,
+    win_points integer NOT NULL CHECK (win_points>=0),
+    PRIMARY KEY (game, effective_at)
+);
+INSERT INTO wzq_private.game_point_rules VALUES
+    ('gomoku',0,1),('go',0,10),('xiangqi',0,10),('junqi',0,1),('ddz',0,1)
+ON CONFLICT DO NOTHING;
+
+CREATE OR REPLACE FUNCTION wzq_private.game_win_points(p_game text, p_at bigint) RETURNS integer
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT win_points FROM wzq_private.game_point_rules
+    WHERE game=p_game AND effective_at<=p_at ORDER BY effective_at DESC LIMIT 1
+$$;
+
+CREATE OR REPLACE FUNCTION wzq_api.game_point_rules() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT jsonb_object_agg(game, win_points) FROM (
+        SELECT DISTINCT ON (game) game, win_points FROM wzq_private.game_point_rules
+        ORDER BY game, effective_at DESC
+    ) rules
+$$;
+
+CREATE OR REPLACE FUNCTION wzq_api.save_game_point_rule(p_game text, p_points integer) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    IF p_game IS NULL OR p_game NOT IN ('gomoku','go','xiangqi','junqi','ddz')
+        OR p_points IS NULL OR p_points<0 THEN
+        RETURN '{"error":"请选择游戏并输入非负整数积分。"}';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('wzq.score_checks'));
+    INSERT INTO wzq_private.game_point_rules VALUES
+        (p_game, floor(extract(epoch FROM clock_timestamp())*1000)::bigint, p_points)
+    ON CONFLICT (game,effective_at) DO UPDATE SET win_points=excluded.win_points;
+    RETURN '{"ok":true}';
+END $$;
+
 CREATE OR REPLACE FUNCTION wzq_private.record_board_match(
     p_id text, p_finished_at bigint, p_winner integer, p_players jsonb, p_game text
 ) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 DECLARE
-    match_day date := (to_timestamp(p_finished_at) AT TIME ZONE 'Asia/Shanghai')::date;
-    win_points integer := CASE p_game WHEN 'go' THEN 10 WHEN 'xiangqi' THEN 10 WHEN 'gomoku' THEN 1 WHEN 'junqi' THEN 1 END;
+    match_day date := (to_timestamp(p_finished_at / 1000.0) AT TIME ZONE 'Asia/Shanghai')::date;
+    win_points integer := wzq_private.game_win_points(p_game,p_finished_at);
 BEGIN
     IF win_points IS NULL OR p_id !~ '^[a-f0-9]{32}$' OR jsonb_array_length(p_players) <> 2
         OR p_winner NOT IN (1, 2) THEN
@@ -28,7 +66,7 @@ BEGIN
         WHERE player <> 'null'::jsonb GROUP BY (player->>'id')::bigint
     )
     INSERT INTO wzq_private.daily_scores AS s(day,user_id,name,wins,losses,points)
-    SELECT match_day,user_id,name,wins,losses,wins*win_points FROM results
+    SELECT match_day,user_id,name,wins,losses,wins::bigint*win_points FROM results ORDER BY user_id
     ON CONFLICT (day,user_id) DO UPDATE SET name=excluded.name, wins=s.wins+excluded.wins,
         losses=s.losses+excluded.losses, points=s.points+excluded.points;
 END $$;
@@ -37,7 +75,14 @@ END $$;
 CREATE OR REPLACE FUNCTION wzq_api.record_ranked_match(
     p_id text, p_finished_at bigint, p_winner integer, p_players jsonb
 ) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
-    SELECT wzq_private.record_board_match(p_id,p_finished_at,p_winner,p_players,'gomoku')
+    SELECT wzq_private.record_board_match(p_id,p_finished_at*1000,p_winner,p_players,'gomoku')
+$$;
+
+CREATE OR REPLACE FUNCTION wzq_api.record_ddz_match(
+    p_id text, p_finished_at bigint, p_players jsonb
+) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT wzq_private.record_ddz_match(p_id,p_finished_at,p_players,
+        wzq_private.game_win_points('ddz',p_finished_at*1000))
 $$;
 
 CREATE OR REPLACE VIEW wzq_private.combined_scores AS
@@ -53,27 +98,95 @@ CREATE TABLE IF NOT EXISTS wzq_private.wallets (
     user_id bigint PRIMARY KEY,
     balance bigint NOT NULL
 );
+ALTER TABLE wzq_private.wallets ADD COLUMN IF NOT EXISTS name text;
+ALTER TABLE wzq_private.wallets ADD COLUMN IF NOT EXISTS profile_at bigint;
 
 -- Hold writers through the backfill and trigger installation. Re-running the migration
 -- must preserve balances that already include redemptions.
 LOCK TABLE wzq_private.daily_scores, wzq_private.ddz_daily_scores IN SHARE ROW EXCLUSIVE MODE;
-INSERT INTO wzq_private.wallets
+INSERT INTO wzq_private.wallets(user_id,balance)
 SELECT user_id, sum(points)::bigint FROM wzq_private.combined_scores GROUP BY user_id
 ON CONFLICT DO NOTHING;
+UPDATE wzq_private.wallets w SET name=recent.name FROM (
+    SELECT DISTINCT ON (user_id) user_id,name FROM wzq_private.combined_scores ORDER BY user_id,day DESC
+) recent WHERE recent.user_id=w.user_id AND w.name IS NULL;
 
 CREATE OR REPLACE FUNCTION wzq_private.credit_wallet() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 DECLARE delta bigint;
 BEGIN
     delta := NEW.points - coalesce(OLD.points, 0);
-    INSERT INTO wzq_private.wallets AS w VALUES (NEW.user_id, delta)
-    ON CONFLICT (user_id) DO UPDATE SET balance = w.balance + excluded.balance;
+    INSERT INTO wzq_private.wallets AS w(user_id,balance,name) VALUES (NEW.user_id,delta,NEW.name)
+    ON CONFLICT (user_id) DO UPDATE SET balance=w.balance+excluded.balance,
+        name=CASE WHEN w.profile_at IS NULL THEN excluded.name ELSE w.name END;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER wallet_credit AFTER INSERT OR UPDATE ON wzq_private.daily_scores
 FOR EACH ROW EXECUTE FUNCTION wzq_private.credit_wallet();
 CREATE OR REPLACE TRIGGER wallet_credit AFTER INSERT OR UPDATE ON wzq_private.ddz_daily_scores
 FOR EACH ROW EXECUTE FUNCTION wzq_private.credit_wallet();
+
+CREATE TABLE IF NOT EXISTS wzq_private.point_adjustments (
+    user_id bigint NOT NULL REFERENCES wzq_private.wallets,
+    request_id uuid NOT NULL,
+    admin_id bigint NOT NULL,
+    delta integer NOT NULL CHECK (delta<>0),
+    reason text NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 200),
+    balance bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (user_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS point_adjustments_by_user ON wzq_private.point_adjustments(user_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION wzq_api.point_users(p_search text, p_after bigint) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id',user_id,'name',name,'balance',balance::text)
+        ORDER BY user_id), '[]'::jsonb) FROM (
+        SELECT user_id,name,balance FROM wzq_private.wallets
+        WHERE user_id>coalesce(p_after,0) AND (p_search='' OR user_id::text=p_search
+            OR strpos(lower(coalesce(name,'')),lower(p_search))>0)
+        ORDER BY user_id LIMIT 26
+    ) page
+$$;
+
+CREATE OR REPLACE FUNCTION wzq_api.point_adjustments(p_user bigint) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT coalesce(jsonb_agg((to_jsonb(recent)-'request_id') || jsonb_build_object('balance',balance::text)
+        ORDER BY created_at DESC, request_id DESC), '[]'::jsonb) FROM (
+        SELECT admin_id,delta,reason,balance,created_at,request_id FROM wzq_private.point_adjustments
+        WHERE user_id=p_user ORDER BY created_at DESC, request_id DESC LIMIT 20
+    ) recent
+$$;
+
+CREATE OR REPLACE FUNCTION wzq_api.adjust_points(
+    p_user bigint, p_admin bigint, p_request uuid, p_delta integer, p_reason text
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+    available bigint;
+    saved wzq_private.point_adjustments;
+BEGIN
+    IF p_admin IS NULL OR p_admin<=0 OR p_request IS NULL OR p_delta IS NULL OR p_delta=0
+        OR p_reason IS NULL OR length(trim(p_reason)) NOT BETWEEN 1 AND 200 THEN
+        RETURN '{"error":"请输入非零整数积分和调整原因。"}';
+    END IF;
+    SELECT balance INTO available FROM wzq_private.wallets WHERE user_id=p_user FOR UPDATE;
+    IF NOT FOUND THEN RETURN '{"error":"找不到这个平台用户。"}'; END IF;
+    SELECT * INTO saved FROM wzq_private.point_adjustments WHERE user_id=p_user AND request_id=p_request;
+    IF FOUND THEN
+        IF saved.admin_id<>p_admin OR saved.delta<>p_delta OR saved.reason<>trim(p_reason) THEN
+            RETURN '{"error":"这次调整与已提交的记录不一致。"}';
+        END IF;
+        RETURN jsonb_build_object('balance',saved.balance::text);
+    END IF;
+    IF p_delta<0 AND available<-(p_delta::bigint) THEN
+        RETURN '{"error":"该用户的可用积分不足，无法扣除。"}';
+    END IF;
+    available := available+p_delta;
+    UPDATE wzq_private.wallets SET balance=available WHERE user_id=p_user;
+    INSERT INTO wzq_private.point_adjustments(user_id,request_id,admin_id,delta,reason,balance)
+        VALUES (p_user,p_request,p_admin,p_delta,trim(p_reason),available);
+    RETURN jsonb_build_object('balance',available::text);
+END $$;
 
 CREATE OR REPLACE FUNCTION wzq_api.daily_leaderboard(p_viewer bigint) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -96,22 +209,37 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
     FROM calendar
 $$;
 
+CREATE OR REPLACE FUNCTION wzq_private.save_history_batch(p_events jsonb) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE e jsonb;
+BEGIN
+    PERFORM wzq_api.save_game_events(jsonb_path_query_array(p_events, '$[*] ? (exists(@.match))'));
+    FOR e IN SELECT value FROM jsonb_array_elements(p_events) WHERE value ? 'account' LOOP
+        INSERT INTO wzq_private.wallets AS w(user_id,balance,name,profile_at)
+            VALUES ((e->'account'->>'id')::bigint,0,e->'account'->>'name',(e->>'at')::bigint)
+        ON CONFLICT (user_id) DO UPDATE SET name=excluded.name,profile_at=excluded.profile_at
+        WHERE w.profile_at IS NULL OR w.profile_at<excluded.profile_at;
+    END LOOP;
+END $$;
+
 -- The local outbox retries this whole transaction. Match IDs make settlement idempotent.
 CREATE OR REPLACE FUNCTION wzq_api.save_scored_events(p_events jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE e jsonb; players jsonb; finished bigint;
 BEGIN
-    PERFORM wzq_api.save_game_events(p_events);
+    PERFORM pg_advisory_xact_lock(hashtext('wzq.score_checks'));
+    PERFORM wzq_private.save_history_batch(p_events);
     FOR e IN SELECT value FROM jsonb_array_elements(p_events)
         WHERE value->>'status'='finished' AND value ? 'rankedPlayers' LOOP
-        finished := (e->>'at')::bigint / 1000;
+        finished := (e->>'at')::bigint;
         IF e->'match'->>'game' = 'ddz' THEN
             SELECT jsonb_agg(CASE WHEN player='null' THEN player ELSE player || jsonb_build_object(
                 'delta', e->'detail'->'deltas'->(seat::int-1),
                 'won', ((seat-1)=(e->'detail'->>'landlord')::int) =
                        ((e->'detail'->>'winnerSeat')::int=(e->'detail'->>'landlord')::int)) END ORDER BY seat)
             INTO players FROM jsonb_array_elements(e->'rankedPlayers') WITH ORDINALITY AS p(player, seat);
-            PERFORM wzq_api.record_ddz_match(e->'match'->>'id', finished, players);
+            PERFORM wzq_private.record_ddz_match(e->'match'->>'id',finished/1000,players,
+                wzq_private.game_win_points('ddz',finished));
         ELSE
             PERFORM wzq_private.record_board_match(e->'match'->>'id', finished,
                 (e->'detail'->>'winner')::int, e->'rankedPlayers', e->'match'->>'game');
@@ -275,10 +403,14 @@ END $$;
 REVOKE ALL ON FUNCTION wzq_api.save_scored_events(jsonb), wzq_api.prize_catalog(bigint,boolean),
     wzq_api.reward_orders(bigint,bigint), wzq_api.save_prize(integer,bigint,text,text,text,integer,integer,boolean),
     wzq_api.save_prize_with_codes(integer,bigint,text,text,text,integer,integer,boolean,text[]),
-    wzq_api.redeem_prize(bigint,uuid,integer,integer), wzq_api.fulfill_reward(bigint) FROM PUBLIC;
+    wzq_api.redeem_prize(bigint,uuid,integer,integer), wzq_api.fulfill_reward(bigint),
+    wzq_api.game_point_rules(), wzq_api.save_game_point_rule(text,integer), wzq_api.point_users(text,bigint),
+    wzq_api.point_adjustments(bigint), wzq_api.adjust_points(bigint,bigint,uuid,integer,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION wzq_api.save_scored_events(jsonb), wzq_api.prize_catalog(bigint,boolean),
     wzq_api.reward_orders(bigint,bigint), wzq_api.save_prize(integer,bigint,text,text,text,integer,integer,boolean),
     wzq_api.save_prize_with_codes(integer,bigint,text,text,text,integer,integer,boolean,text[]),
-    wzq_api.redeem_prize(bigint,uuid,integer,integer), wzq_api.fulfill_reward(bigint) TO wzq_app;
+    wzq_api.redeem_prize(bigint,uuid,integer,integer), wzq_api.fulfill_reward(bigint),
+    wzq_api.game_point_rules(), wzq_api.save_game_point_rule(text,integer), wzq_api.point_users(text,bigint),
+    wzq_api.point_adjustments(bigint), wzq_api.adjust_points(bigint,bigint,uuid,integer,text) TO wzq_app;
 NOTIFY pgrst, 'reload schema';
 COMMIT;

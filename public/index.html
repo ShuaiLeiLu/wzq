@@ -210,8 +210,8 @@
             <div><dt>局正在对弈</dt><dd id="stat-playing">—</dd></div>
             <div data-board-game="gomoku"><dt>每日排行重置</dt><dd>00:00</dd></div>
             <div data-board-game="go" hidden><dt>白方加点</dt><dd>7.5</dd></div>
-            <div data-board-game="xiangqi" hidden><dt>每胜积分</dt><dd>+10</dd></div>
-            <div data-board-game="junqi" hidden><dt>每胜积分</dt><dd>+1</dd></div>
+            <div data-board-game="xiangqi" hidden><dt>每胜积分</dt><dd data-win-points="xiangqi">—</dd></div>
+            <div data-board-game="junqi" hidden><dt>每胜积分</dt><dd data-win-points="junqi">—</dd></div>
           </dl>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -292,7 +292,7 @@
           <dl class="hero-stats">
             <div><dt>位玩家在线</dt><dd id="ddz-stat-online">—</dd></div>
             <div><dt>桌正在斗地主</dt><dd id="ddz-stat-playing">—</dd></div>
-            <div><dt>每日排行重置</dt><dd>00:00</dd></div>
+            <div><dt>积分底分</dt><dd data-win-points="ddz">—</dd></div>
           </dl>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -558,11 +558,33 @@
         <div id="reward-balance" class="wallet" hidden>可用积分 <strong></strong></div>
       </div>
       <div class="reward-toolbar">
+        <a class="text-link" id="point-rules-link" href="#point-rules" hidden>胜局积分设置</a>
         <button type="button" class="text-link" id="reward-refresh">刷新</button>
-        <button type="button" class="text-link" id="reward-manage" data-action="game" data-game="admin" hidden>奖品管理</button>
+        <button type="button" class="text-link" id="reward-manage" data-action="game" data-game="admin" hidden>管理后台</button>
       </div>
       <p class="reward-notice" id="reward-message" role="status"></p>
       <button class="btn btn-gold" type="button" id="reward-login" data-action="sign-in" hidden>登录智算账号</button>
+      <section class="card reward-section" id="point-users" hidden aria-labelledby="point-users-title">
+        <header><h2 id="point-users-title">玩家积分</h2></header>
+        <form id="point-search-form" class="point-search">
+          <div class="field"><label for="point-search">用户 ID 或昵称</label><input id="point-search" type="search" maxlength="64" autocomplete="off"></div>
+          <button class="btn btn-line" type="submit">查询</button>
+        </form>
+        <p id="point-users-status" class="reward-notice" role="status"></p>
+        <ul id="point-user-list" class="reward-list"></ul>
+        <button class="text-link" type="button" id="point-users-more" hidden>查看更多玩家</button>
+      </section>
+      <section class="card reward-section" id="point-rules" hidden tabindex="-1" aria-labelledby="point-rules-title">
+        <header><h2 id="point-rules-title">胜局积分设置</h2></header>
+        <p id="point-rule-help">按对局结束时的配置发放积分。设为 0 可暂停该游戏的积分奖励。斗地主的积分按底分乘以牌局分计算。</p>
+        <p id="point-rules-status" class="reward-notice" role="status"></p>
+        <div id="point-rule-list" class="point-rule-list"></div>
+      </section>
+      <section class="card reward-section" id="score-review-section" hidden aria-labelledby="score-review-title">
+        <header><h2 id="score-review-title">积分复核</h2></header>
+        <p class="reward-notice" id="score-review-message" role="status"></p>
+        <ul id="score-review-list" class="reward-list"></ul>
+      </section>
       <section class="card reward-section" id="prize-section" hidden aria-labelledby="prizes-title">
         <header><h2 id="prizes-title">可兑换奖品</h2><button class="btn btn-gold" id="prize-new" type="button" hidden>新增奖品</button></header>
         <ul id="prize-list" class="reward-list"></ul>
@@ -661,6 +683,26 @@
     </div>
   </dialog>
 
+  <dialog id="point-adjust-dialog" class="modal" aria-labelledby="point-adjust-title">
+    <div class="modal-body">
+      <div class="modal-head"><h2 id="point-adjust-title">调整积分</h2><button id="point-adjust-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+      <p id="point-adjust-player"></p>
+      <form id="point-adjust-form">
+        <div class="reward-fields">
+          <div class="field"><label for="point-operation">调整方式</label><select id="point-operation"><option value="add">增加积分</option><option value="subtract">扣除积分</option></select></div>
+          <div class="field"><label for="point-amount">调整积分</label><input id="point-amount" type="number" min="1" max="2147483647" step="1" required></div>
+        </div>
+        <div class="field"><label for="point-reason">调整原因</label><input id="point-reason" maxlength="200" required autocomplete="off"></div>
+        <p id="point-adjust-error" class="field-error" role="alert" hidden></p>
+        <div class="modal-actions"><button class="btn btn-gold" type="submit">确认调整</button></div>
+      </form>
+      <section class="point-log" aria-labelledby="point-log-title">
+        <h3 id="point-log-title">最近的人工调整</h3>
+        <p class="reward-notice" id="point-log-status" role="status"></p>
+        <ul id="point-log-list" class="reward-list"></ul>
+      </section>
+    </div>
+  </dialog>
   <dialog id="prize-editor" class="modal" aria-labelledby="editor-title">
     <form id="prize-form" class="modal-body">
       <div class="modal-head"><h2 id="editor-title">新增奖品</h2><button class="icon-btn" type="button" data-dismiss aria-label="关闭">×</button></div>
@@ -747,7 +789,7 @@
       <h2 id="ddz-result-title"></h2>
       <p id="ddz-result-copy"></p>
       <table class="settle" aria-label="本局结算">
-        <thead><tr><th scope="col">玩家</th><th scope="col">身份</th><th scope="col">加倍</th><th scope="col">积分</th></tr></thead>
+        <thead><tr><th scope="col">玩家</th><th scope="col">身份</th><th scope="col">加倍</th><th scope="col">牌局分</th></tr></thead>
         <tbody id="ddz-result-rows"></tbody>
       </table>
       <p class="settle-factors" id="ddz-result-factors"></p>

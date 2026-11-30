@@ -1,10 +1,25 @@
+import { openHistoryMatch } from './history.js';
+import { createPoints } from './points.js';
+
+const gameNames = { gomoku: '五子棋', go: '围棋', xiangqi: '象棋', junqi: '军棋', ddz: '斗地主' };
+const reviewReasons = {
+  duplicate_account: '同一账号占用多个座位',
+  early_finish: '开局后很快认输、离场或超时',
+  few_go_moves: '围棋落子过少即数子',
+  repeat_opponent: '反复击败同一对手',
+  many_wins: '短时间内获胜场次过多',
+};
+
 export function createRewards({ $, post, escapeHTML, toast }) {
   const page = $('#reward-page');
   const editor = $('#prize-editor');
   const confirm = $('#redeem-dialog');
   const message = $('#reward-message');
+  const reviewSection = $('#score-review-section');
+  const reviewMessage = $('#score-review-message');
+  const reviewList = $('#score-review-list');
   const isVoucher = prize => prize?.category === '兑换券';
-  let view, account, catalog, selected, request, orders = [], revision = 0;
+  let view, account, catalog, selected, request, orders = [], revision = 0, reviewRevision = 0;
   const admin = () => view === 'admin';
 
   async function read(path) {
@@ -13,6 +28,8 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     if (!response.ok) throw new Error(data.error || '读取失败，请刷新重试。');
     return data;
   }
+
+  const points = createPoints({ $, read, post, escapeHTML, toast, gameNames });
 
   function renderPrizes() {
     const { balance, prizes } = catalog;
@@ -54,10 +71,45 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     renderOrders(result.more);
   }
 
+  async function loadReviews() {
+    const current = ++reviewRevision;
+    reviewSection.hidden = false;
+    reviewMessage.textContent = '正在读取积分复核记录…';
+    try {
+      const reviews = await read('/api/admin/score-reviews');
+      if (current !== reviewRevision) return;
+      reviewList.innerHTML = reviews.map(r => {
+        const date = new Date(r.finishedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
+        const id = escapeHTML(r.id);
+        const players = r.players.map(p => `${escapeHTML(p.name)}（账号 ${escapeHTML(p.id)}${p.won ? '，胜' : ''}）`);
+        const reasons = r.reasons.map(reason => reviewReasons[reason]).filter(Boolean).join('、');
+        const evidence = [
+          ...(r.evidence?.repeatPairs ?? []).map(p => `账号 ${escapeHTML(p.winner)} 击败账号 ${escapeHTML(p.opponent)} 共 ${p.matches} 局`),
+          ...(r.evidence?.winBursts ?? []).map(p => `账号 ${escapeHTML(p.winner)} 短时间获胜 ${p.matches} 局`),
+        ];
+        const status = r.approved === null ? '待复核' : r.approved ? '已补发积分' : '不计分';
+        return `<li><div><b>${gameNames[r.game] || '对局'} · ${status}</b><span>${players.join('、')}</span>
+          <small>${date} · 房间 ${escapeHTML(r.room ?? '—')} · 用时 ${r.seconds} 秒</small><p>${reasons}</p>
+          ${evidence.length ? `<small>${evidence.join(' · ')}</small>` : ''}</div>
+          <div class="reward-toolbar"><button type="button" class="text-link" data-review-history="${id}">查看对局</button>
+          ${r.approved === null ? `<button type="button" class="btn btn-line" data-review="${id}" data-approve="yes">补发积分</button>
+          <button type="button" class="btn btn-line" data-review="${id}" data-approve="no">取消计分</button>` : ''}</div></li>`;
+      }).join('');
+      reviewMessage.textContent = reviews.length ? '' : '暂无异常积分记录。';
+    } catch (error) {
+      if (current === reviewRevision) reviewMessage.textContent = error.message;
+    }
+  }
+
   async function refresh() {
     const current = ++revision;
     if (!view) return;
+    if (admin() && !account?.admin) {
+      message.textContent = account ? '当前账号没有后台管理权限。' : '请先登录智算管理员账号。';
+      return;
+    }
     message.textContent = '正在读取…';
+    if (admin() && account?.admin) loadReviews();
     try {
       const data = await read(admin() ? '/api/admin/prizes' : '/api/rewards');
       if (current !== revision) return;
@@ -76,6 +128,7 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     view = next;
     account = profile;
     revision++;
+    reviewRevision++;
     for (const dialog of [editor, confirm]) if (dialog.open) dialog.close();
     page.hidden = !view;
     catalog = null;
@@ -83,9 +136,12 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     $('#prize-section').hidden = $('#order-section').hidden = $('#reward-balance').hidden = true;
     $('#prize-list').replaceChildren();
     $('#order-list').replaceChildren();
+    reviewSection.hidden = true;
+    reviewList.replaceChildren();
+    points.show(admin() && account?.admin ? account.id : null);
     if (!view) return;
-    $('#reward-title').textContent = admin() ? '奖品管理' : '积分兑换';
-    $('#reward-subtitle').textContent = admin() ? '设置奖品类型、库存和每件所需积分。' : '对战游戏共用积分，余额永久保留。';
+    $('#reward-title').textContent = admin() ? '管理后台' : '积分兑换';
+    $('#reward-subtitle').textContent = admin() ? '管理玩家积分、胜局奖励和奖品兑换。' : '对战游戏共用积分，余额永久保留。';
     $('#orders-title').textContent = admin() ? '用户兑换记录' : '我的兑换记录';
     $('#prizes-title').textContent = admin() ? '奖品设置' : '可兑换奖品';
     $('#reward-manage').hidden = admin() || !account?.admin;
@@ -141,7 +197,25 @@ export function createRewards({ $, post, escapeHTML, toast }) {
     if (p) admin() ? edit(p) : exchange(p);
   });
   $('#prize-new').addEventListener('click', () => edit(null));
-  $('#reward-refresh').addEventListener('click', refresh);
+  $('#reward-refresh').addEventListener('click', () => { refresh(); points.refresh(); });
+  reviewList.addEventListener('click', async event => {
+    const history = event.target.closest('button[data-review-history]');
+    if (history) {
+      openHistoryMatch(history.dataset.reviewHistory);
+      return;
+    }
+    const button = event.target.closest('button[data-review]');
+    if (!button || button.disabled) return;
+    const approve = button.dataset.approve === 'yes';
+    if (!window.confirm(approve ? '确认补发这局的积分？' : '确认取消这局的积分？')) return;
+    button.disabled = true;
+    try {
+      await post('/api/admin/score-reviews', { id: button.dataset.review, approve });
+      if (admin() && account?.admin) await loadReviews();
+    } catch (error) {
+      if (admin() && account?.admin) reviewMessage.textContent = error.message;
+    } finally { button.disabled = false; }
+  });
   for (const dialog of [editor, confirm]) {
     for (const close of dialog.querySelectorAll('[data-dismiss]')) close.onclick = () => dialog.close();
     dialog.addEventListener('cancel', e => { if (dialog.querySelector('[type=submit]').disabled) e.preventDefault(); });
