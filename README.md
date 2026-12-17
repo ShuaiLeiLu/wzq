@@ -141,7 +141,7 @@ Rust 后端先将事件写入 `WZQ_HISTORY_DIR`，再通过 PostgREST 幂等写�
 
 线上棋室使用 [https://wzq.zhisuanapi.cn](https://wzq.zhisuanapi.cn)。
 
-向 `main` 推送后，GitHub Actions 会检查前端和 Rust 代码，将镜像发布到 `ghcr.io/shuaileilu/wzq`，再通过 SSH 让 Windows Docker Desktop 部署机拉取对应提交的镜像。也可以在 GitHub Actions 中手动运行 `Deploy Gomoku`。发布脚本使用服务器上 `~/zhisuan-services/apps/wzq/compose.yml`，更新游戏容器 `wzq-server` 及其 PostgREST 回环代理 `postgrest-loopback`，并检查 `/healthz`。检查失败时恢复上一版本。发布会中断正在进行的对局，历史数据和登录会话仍使用 `zhisuan_wzq_history` 持久卷。
+向 `main` 推送后，GitHub Actions 会检查前端和 Rust 代码，将镜像发布到 `ghcr.io/shuaileilu/wzq`，再通过 SSH 让 Windows Docker Desktop 部署机拉取对应提交的镜像。也可以在 GitHub Actions 中手动运行 `Deploy Gomoku`。发布脚本读取服务器上 `~/zhisuan-services/apps/wzq/.env`，分别创建独立的 `wzq-server` 和 PostgREST 回环代理 `postgrest-loopback`，并检查 `/healthz`。检查失败时恢复上一版本。发布会中断正在进行的对局，历史数据和登录会话仍使用 `zhisuan_wzq_history` 持久卷。
 
 游戏容器连接 `zhisuan-local` 网络，FRP 使用 `wzq:3041` 转发游戏流量。GitHub `production` 环境使用密钥 `WZQ_WINDOWS_DEPLOY_SSH_KEY`，以及 `WZQ_WINDOWS_DEPLOY_HOST`、`WZQ_WINDOWS_DEPLOY_PORT`、`WZQ_WINDOWS_DEPLOY_USER` 和 `WZQ_WINDOWS_DEPLOY_KNOWN_HOST`。服务器上的发布公钥固定执行 `C:/ProgramData/ssh/wzq-deploy.ps1`，对应仓库里的 `ops/deploy-windows.ps1`。
 

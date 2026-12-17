@@ -14,10 +14,7 @@ if ($command -ceq 'check') {
 }
 
 $base = Join-Path $env:USERPROFILE 'zhisuan-services\apps\wzq'
-$composeFile = Join-Path $base 'compose.yml'
-$compose = @('compose', '--project-name', 'wzq', '--project-directory', $base, '-f', $composeFile)
-$services = @('wzq', 'postgrest-loopback')
-$containers = @('wzq-server', 'postgrest-loopback')
+$envFile = Join-Path $base '.env'
 
 function Invoke-Docker {
     & docker.exe @args
@@ -32,14 +29,6 @@ function Wait-Game {
         Start-Sleep -Seconds 1
     }
     throw 'The game failed its health check from the PostgREST relay.'
-}
-
-function Set-ComposeFile([string]$content) {
-    $temporary = $composeFile + '.new'
-    [IO.File]::WriteAllText($temporary, $content)
-    $backup = $temporary + '.bak'
-    [IO.File]::Replace($temporary, $composeFile, $backup)
-    Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
 }
 
 function Get-ReleaseImage {
@@ -72,27 +61,18 @@ function Get-ReleaseImage {
 
 $lock = [IO.File]::Open((Join-Path $base '.deploy.lock'), 'OpenOrCreate', 'Write', 'None')
 try {
-    $config = Invoke-Docker @compose config --format json | ConvertFrom-Json
-    if (@($config.services.PSObject.Properties).Count -ne $services.Count -or
-        $config.services.wzq.container_name -cne $containers[0] -or
-        $config.services.'postgrest-loopback'.container_name -cne $containers[1] -or
-        $config.services.'postgrest-loopback'.network_mode -cne 'service:wzq' -or
-        $config.volumes.wzq_history.name -cne 'zhisuan_wzq_history') {
-        throw 'The Compose configuration does not match the Windows game deployment.'
+    $game, $relay = (Invoke-Docker container inspect wzq-server postgrest-loopback | ConvertFrom-Json)
+    $previousRevision = $game.Config.Labels.'org.opencontainers.image.revision'
+    if (-not $previousRevision -and $game.Config.Image -cmatch '^wzq-server:([0-9a-f]{40})\z') {
+        $previousRevision = $Matches[1]
     }
-
-    $game, $relay = (Invoke-Docker container inspect @containers | ConvertFrom-Json)
-    $previousImage = $game.Config.Image
-    if ($previousImage -cnotmatch '^wzq-server:[0-9a-f]{40}\z' -or
-        $relay.Config.Image -cne $config.services.'postgrest-loopback'.image -or
+    $mount = $game.Mounts | Where-Object { $_.Destination -ceq '/var/lib/wzq/history' }
+    if ($previousRevision -cnotmatch '^[0-9a-f]{40}\z' -or
+        $game.HostConfig.NetworkMode -cne 'zhisuan-local' -or
+        $mount.Name -cne 'zhisuan_wzq_history' -or
+        $relay.Config.Image -cne 'alpine/socat:latest' -or
         $relay.HostConfig.NetworkMode -cne ('container:' + $game.Id)) {
         throw 'The existing containers do not match the Windows game deployment.'
-    }
-
-    if ($checkOnly -or $previousImage -ceq $image) {
-        Wait-Game
-        Write-Output "$previousImage is healthy in wzq-server."
-        exit 0
     }
 
     $project = $game.Config.Labels.'com.docker.compose.project'
@@ -101,50 +81,62 @@ try {
         throw 'The containers belong to an unexpected Compose project.'
     }
 
-    $original = [IO.File]::ReadAllText($composeFile)
-    $imageLine = [regex]'(?m)^([ \t]*image:[ \t]*)wzq-server:[0-9a-f]{40}([ \t]*\r?)$'
-    if ($imageLine.Matches($original).Count -ne 1 -or $config.services.wzq.image -cne $previousImage) {
-        throw 'The Compose image does not match the running game, so rollback would be unsafe.'
+    if ($checkOnly -or ($previousRevision -ceq $revision -and -not $project)) {
+        Wait-Game
+        Write-Output "wzq-server:$previousRevision is healthy."
+        exit 0
     }
 
-    Get-ReleaseImage
+    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { throw 'The game environment file is missing.' }
+    $backups = Invoke-Docker container ls --all --quiet --filter 'name=^/(wzq-server|postgrest-loopback)\.before-deploy$'
+    if ($backups) { throw 'There are backup containers from an earlier deployment.' }
+    if ($previousRevision -ceq $revision) { $image = $game.Image } else { Get-ReleaseImage }
+
+    $gameArgs = @(
+        'create', '--pull', 'never', '--name', 'wzq-server', '--restart', 'unless-stopped',
+        '--network', 'zhisuan-local', '--network-alias', 'wzq', '--user', '10001',
+        '--env-file', $envFile, '--env', 'HOST=0.0.0.0', '--env', 'PORT=3041',
+        '--env', 'WZQ_POSTGREST_ORIGIN=http://127.0.0.1:3042',
+        '--env', 'WZQ_HISTORY_DIR=/var/lib/wzq/history', '--env', 'WZQ_RAPFI_PATH=/opt/rapfi/pbrain-rapfi',
+        '--mount', 'type=volume,source=zhisuan_wzq_history,target=/var/lib/wzq/history',
+        '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
+        '--log-driver', 'json-file', '--log-opt', 'max-file=3', '--log-opt', 'max-size=10m',
+        $image, 'wzq-server'
+    )
 
     $moved = @()
+    $created = @()
     try {
-        # The initial installation used docker run. Preserve both original containers until Compose takes over.
-        if (-not $project) {
-            Invoke-Docker stop $containers[1] $containers[0] | Out-Null
-            foreach ($name in $containers) {
-                Invoke-Docker rename $name "$name.before-compose" | Out-Null
-                $moved += $name
-            }
+        # Preserve the old containers and their shared namespace until the replacements pass health checks.
+        Invoke-Docker stop $relay.Id $game.Id | Out-Null
+        foreach ($item in $game, $relay) {
+            $name = $item.Name.TrimStart('/')
+            Invoke-Docker rename $item.Id "$name.before-deploy" | Out-Null
+            $moved += $item
         }
 
-        Set-ComposeFile ($imageLine.Replace($original, ('${1}' + $image + '${2}'), 1))
-        Invoke-Docker @compose up --detach --force-recreate --pull never @services
+        $newGame = Invoke-Docker @gameArgs
+        $created = @($newGame)
+        Invoke-Docker start $newGame | Out-Null
+        $newRelay = Invoke-Docker create --pull never --name postgrest-loopback --restart unless-stopped `
+            --network "container:$newGame" --log-driver local $relay.Image `
+            'TCP-LISTEN:3042,bind=127.0.0.1,reuseaddr,fork' 'TCP:wzq-postgrest:3000'
+        $created = @($newRelay, $newGame)
+        Invoke-Docker start $newRelay | Out-Null
         Wait-Game
     } catch {
         $failure = $_
-        Set-ComposeFile $original
-        if ($project) {
-            Invoke-Docker @compose up --detach --force-recreate --pull never @services
-        } else {
-            if ($moved.Count -eq $containers.Count) {
-                Invoke-Docker @compose rm --stop --force @services
-            }
-            foreach ($name in $moved) {
-                Invoke-Docker rename "$name.before-compose" $name | Out-Null
-            }
-            Invoke-Docker start @containers | Out-Null
+        if ($created) { Invoke-Docker rm --force @created | Out-Null }
+        foreach ($item in $moved) {
+            Invoke-Docker rename $item.Id ($item.Name.TrimStart('/')) | Out-Null
         }
+        Invoke-Docker start $game.Id $relay.Id | Out-Null
         Wait-Game
-        throw "Deployment failed and $previousImage was restored. $failure"
+        throw "Deployment failed and wzq-server:$previousRevision was restored. $failure"
     }
 
-    foreach ($name in $moved) {
-        Invoke-Docker rm "$name.before-compose" | Out-Null
-    }
-    Write-Output "Deployed $image to wzq-server. Health check passed."
+    Invoke-Docker rm $relay.Id $game.Id | Out-Null
+    Write-Output "Deployed wzq-server:$revision to wzq-server. Health check passed."
 } finally {
     $lock.Dispose()
 }
