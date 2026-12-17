@@ -13,8 +13,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -38,24 +41,46 @@ jobs:
           cargo +stable fmt --check
           cargo +stable test --locked
 
-      - name: Build the Docker image
-        run: docker build --pull -t "wzq-server:$GITHUB_SHA" .
+      - name: Build and publish the Docker image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          docker build --pull --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
 
+  deploy:
+    needs: build
+    environment: production
+    permissions:
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
       - name: Deploy the checked revision
         env:
-          DEPLOY_KEY: ${{ secrets.WZQ_DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ vars.WZQ_DEPLOY_HOST }}
-          DEPLOY_HOST_KEY: ${{ vars.WZQ_DEPLOY_KNOWN_HOST }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_KEY: ${{ secrets.WZQ_WINDOWS_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ vars.WZQ_WINDOWS_DEPLOY_HOST }}
+          DEPLOY_HOST_KEY: ${{ vars.WZQ_WINDOWS_DEPLOY_KNOWN_HOST }}
+          DEPLOY_USER: ${{ vars.WZQ_WINDOWS_DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.WZQ_WINDOWS_DEPLOY_PORT }}
         run: |
           set -euo pipefail
           test -n "$DEPLOY_KEY" && test -n "$DEPLOY_HOST" && test -n "$DEPLOY_HOST_KEY"
+          [[ "$DEPLOY_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
+          (( 10#$DEPLOY_PORT >= 1 && 10#$DEPLOY_PORT <= 65535 ))
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf -- "$ssh_dir"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
           printf '%s\n' "$DEPLOY_HOST_KEY" > "$ssh_dir/known_hosts"
-          docker save "wzq-server:$GITHUB_SHA" | gzip -1 |
-            ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+          printf '%s\n%s\n' "$GITHUB_ACTOR" "$GHCR_TOKEN" |
+            ssh -T -p "$DEPLOY_PORT" -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
               -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-              "wzq-deploy@$DEPLOY_HOST" "deploy $GITHUB_SHA"
+              "$DEPLOY_USER@$DEPLOY_HOST" "deploy $GITHUB_SHA"
