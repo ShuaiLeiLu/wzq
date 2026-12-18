@@ -247,6 +247,19 @@ enum SignIn {
     Totp(String),
 }
 
+fn trusted_proxy_peer(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        std::net::IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || ip
+                    .to_ipv4_mapped()
+                    .is_some_and(|ip| ip.is_loopback() || ip.is_private())
+        }
+    }
+}
+
 fn can_sign_in(peer: SocketAddr, headers: &HeaderMap) -> bool {
     let local = peer.ip().is_loopback()
         || matches!(peer.ip(), std::net::IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback()));
@@ -259,11 +272,12 @@ fn can_sign_in(peer: SocketAddr, headers: &HeaderMap) -> bool {
     let local_browser = headers
         .get("sec-fetch-site")
         .is_some_and(|site| site == "same-origin" || site == "same-site");
-    (loopback_host && (local || local_browser))
-        || (local
-            && headers
-                .get("x-forwarded-proto")
-                .is_some_and(|proto| proto == "https"))
+    let https_proxy = trusted_proxy_peer(peer.ip())
+        && headers
+            .get("x-forwarded-proto")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+    (loopback_host && (local || local_browser)) || https_proxy
 }
 
 async fn login(
@@ -806,4 +820,67 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.insert(
+                axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn allows_https_from_loopback_and_private_bridge_proxies() {
+        let https = headers_with(&[
+            ("host", "wzq.zhisuanapi.cn"),
+            ("x-forwarded-proto", "https"),
+        ]);
+        assert!(can_sign_in("127.0.0.1:40000".parse().unwrap(), &https));
+        assert!(can_sign_in("172.18.0.2:40000".parse().unwrap(), &https));
+        assert!(can_sign_in("10.0.0.5:40000".parse().unwrap(), &https));
+        assert!(can_sign_in(
+            "[::ffff:172.18.0.2]:40000".parse().unwrap(),
+            &https
+        ));
+        assert!(can_sign_in("[fd00::2]:40000".parse().unwrap(), &https));
+    }
+
+    #[test]
+    fn rejects_public_peers_and_plain_http_from_bridge() {
+        let https = headers_with(&[
+            ("host", "wzq.zhisuanapi.cn"),
+            ("x-forwarded-proto", "https"),
+        ]);
+        assert!(!can_sign_in("203.0.113.10:40000".parse().unwrap(), &https));
+        assert!(!can_sign_in("[2001:db8::1]:40000".parse().unwrap(), &https));
+
+        let http = headers_with(&[("host", "wzq.zhisuanapi.cn"), ("x-forwarded-proto", "http")]);
+        assert!(!can_sign_in("172.18.0.2:40000".parse().unwrap(), &http));
+
+        let no_proto = headers_with(&[("host", "wzq.zhisuanapi.cn")]);
+        assert!(!can_sign_in("172.18.0.2:40000".parse().unwrap(), &no_proto));
+    }
+
+    #[test]
+    fn keeps_loopback_development_sign_in_working() {
+        let local = headers_with(&[("host", "localhost:3000")]);
+        assert!(can_sign_in("127.0.0.1:40000".parse().unwrap(), &local));
+
+        let docker_local = headers_with(&[
+            ("host", "localhost:3000"),
+            ("sec-fetch-site", "same-origin"),
+        ]);
+        assert!(can_sign_in(
+            "172.18.0.1:40000".parse().unwrap(),
+            &docker_local
+        ));
+    }
 }
