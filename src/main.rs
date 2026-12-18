@@ -20,7 +20,7 @@ use std::{
 };
 
 use axum::{
-    Json, Router,
+    Form, Json, Router,
     body::Body,
     extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
@@ -39,6 +39,7 @@ use game::{ACCOUNT_SECONDS, Challenge, Store};
 use ranking::{Leaderboard, Standings};
 
 const COOKIE: &str = "__Host-yijian-account";
+const SSO_SKIP_COOKIE: &str = "__Host-yijian-sso-skip";
 const EXPIRED: ApiError = ApiError(StatusCode::UNAUTHORIZED, "连接已过期，请刷新后重试。");
 
 #[derive(Clone)]
@@ -49,7 +50,7 @@ struct App {
     archive: history::Archive,
 }
 
-fn cookie(headers: &HeaderMap) -> Option<&str> {
+fn cookie_value<'a>(headers: &'a HeaderMap, target: &str) -> Option<&'a str> {
     headers
         .get(header::COOKIE)?
         .to_str()
@@ -57,8 +58,12 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         .split(';')
         .find_map(|value| {
             let (name, value) = value.trim().split_once('=')?;
-            (name == COOKIE).then_some(value)
+            (name == target).then_some(value)
         })
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    cookie_value(headers, COOKIE)
 }
 
 fn player_token(headers: &HeaderMap) -> Option<&str> {
@@ -69,13 +74,17 @@ fn player_token(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-fn set_account_cookie(response: &mut Response, token: &str, seconds: u64) {
+fn set_cookie(response: &mut Response, name: &str, value: &str, seconds: u64) {
     let cookie =
-        format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Lax");
-    response.headers_mut().insert(
+        format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Lax");
+    response.headers_mut().append(
         header::SET_COOKIE,
         HeaderValue::from_str(&cookie).expect("valid cookie"),
     );
+}
+
+fn set_account_cookie(response: &mut Response, token: &str, seconds: u64) {
+    set_cookie(response, COOKIE, token, seconds);
 }
 
 fn account_response(token: &str, seconds: u64) -> Response {
@@ -448,6 +457,109 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response, 
     Ok(account_response("", 0))
 }
 
+#[derive(Deserialize)]
+struct SsoForm {
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    next: String,
+}
+
+fn sanitize_next(raw: &str) -> String {
+    let (path, query) = raw.split_once('?').unwrap_or((raw, ""));
+    let path = match path {
+        "/" | "/wzq" | "/go" | "/xiangqi" | "/junqi" | "/ddz" | "/rewards" | "/admin" => path,
+        _ => "/",
+    };
+    let mut room = None;
+    let mut watch = false;
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        match key {
+            "room" if value.len() == 4 && value.bytes().all(|c| c.is_ascii_digit()) => {
+                room = Some(value);
+            }
+            "view" if value == "watch" => watch = true,
+            _ => (),
+        }
+    }
+    let mut out = path.to_owned();
+    if let Some(room) = room {
+        out.push_str("?room=");
+        out.push_str(room);
+        if watch {
+            out.push_str("&view=watch");
+        }
+    }
+    out
+}
+
+async fn sso_login(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<SsoForm>,
+) -> Result<Response, ApiError> {
+    let trusted_origin = can_sign_in(peer, &headers)
+        && headers
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|origin| app.auth.is_issuer_page(origin));
+    if !trusted_origin {
+        return Err(ApiError(StatusCode::FORBIDDEN, "请从智算页面发起登录。"));
+    }
+    let next = sanitize_next(&form.next);
+    let previous = cookie(&headers);
+    let credential = form.token.trim();
+    let mut new_cookie = None;
+    let mut skip_sso = false;
+    if !credential.is_empty() && credential.len() <= 8192 {
+        match app.auth.verified_profile(credential).await {
+            Ok(profile) => {
+                let mut store = app.store.lock().unwrap();
+                if store.account_profile(previous) != Some(&profile) {
+                    match store.establish_account(None, previous, profile) {
+                        Ok(token) => new_cookie = Some((token, ACCOUNT_SECONDS)),
+                        Err(error) => {
+                            session_write_error(error);
+                            skip_sso = true;
+                        }
+                    }
+                }
+            }
+            Err(error) if error.0 == StatusCode::UNAUTHORIZED => {
+                if let Some(cookie) = previous {
+                    let mut store = app.store.lock().unwrap();
+                    match store.revoke_account(cookie) {
+                        Ok(true) => store.publish(None),
+                        Ok(false) => (),
+                        Err(error) => {
+                            session_write_error(error);
+                        }
+                    }
+                    new_cookie = Some((String::new(), 0));
+                }
+                skip_sso = true;
+            }
+            Err(_) => skip_sso = true,
+        }
+    } else {
+        skip_sso = true;
+    }
+    let mut response = game_redirect(&next);
+    if let Some((token, ttl)) = new_cookie {
+        set_account_cookie(&mut response, &token, ttl);
+    }
+    if skip_sso {
+        set_cookie(&mut response, SSO_SKIP_COOKIE, "1", 30);
+    } else if cookie_value(&headers, SSO_SKIP_COOKIE).is_some() {
+        set_cookie(&mut response, SSO_SKIP_COOKIE, "", 0);
+    }
+    Ok(response)
+}
+
 // Sub2API's custom menu navigates the iframe with a user access token.
 // Exchange it on the entry request, before any game HTML or assets are served.
 async fn page(
@@ -459,6 +571,7 @@ async fn page(
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let previous = cookie(&headers);
+    let skip_sso = cookie_value(&headers, SSO_SKIP_COOKIE).is_some();
     let navigation = method == axum::http::Method::GET
         && headers
             .get("sec-fetch-mode")
@@ -469,21 +582,25 @@ async fn page(
             .is_some_and(|value| value == "document");
     let Some(credential) = query.get("token") else {
         if document
-            && uri.path() == "/"
+            && !skip_sso
             && !query.contains_key("guest")
-            && !query.contains_key("room")
             && headers
                 .get(header::HOST)
                 .is_some_and(|host| host == "wzq.zhisuanapi.cn")
             && can_sign_in(peer, &headers)
             && app.store.lock().unwrap().account_id(previous).is_none()
         {
-            return game_redirect(app.auth.game_menu().as_str());
+            let next = sanitize_next(uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/"));
+            return game_redirect(app.auth.sso_bridge(&next).as_str());
         }
-        return asset(
+        let mut response = asset(
             "text/html; charset=utf-8",
             include_bytes!("../public/index.html"),
         );
+        if skip_sso {
+            set_cookie(&mut response, SSO_SKIP_COOKIE, "", 0);
+        }
+        return response;
     };
     // Preserve game invitations, never arbitrary redirects or issuer parameters.
     let mut params = Vec::new();
@@ -535,15 +652,16 @@ async fn page(
             Err(_) => params.push("signin=unavailable".into()),
         }
     } else if app.store.lock().unwrap().account_id(previous).is_none() {
-        // Sub2API's new-tab link uses noreferrer. Send it back to the
-        // verified portal entry instead of accepting a token with no origin.
+        // Sub2API's new-tab link uses noreferrer. Bounce through the same-origin
+        // SSO bridge so the standalone tab signs in directly without staying embedded.
         if document
             && !headers.contains_key(header::REFERER)
             && query
                 .get("src_url")
                 .is_some_and(|source| app.auth.is_game_menu(source))
         {
-            return game_redirect(app.auth.game_menu().as_str());
+            let next = sanitize_next(uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/"));
+            return game_redirect(app.auth.sso_bridge(&next).as_str());
         }
         params.push("signin=issuer".into());
     }
@@ -805,6 +923,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/login", post(login))
         .route("/api/auth/totp", post(totp))
         .route("/api/auth/logout", post(logout))
+        .route("/api/auth/sso", post(sso_login))
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "页面不存在。") })
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn(request_headers))
@@ -882,5 +1001,29 @@ mod tests {
             "172.18.0.1:40000".parse().unwrap(),
             &docker_local
         ));
+    }
+
+    #[test]
+    fn sanitizes_sso_next_paths_and_invitation_params() {
+        assert_eq!(sanitize_next("/"), "/");
+        assert_eq!(sanitize_next("/wzq"), "/wzq");
+        assert_eq!(sanitize_next("/ddz?room=1234"), "/ddz?room=1234");
+        assert_eq!(
+            sanitize_next("/go?room=5678&view=watch&token=leak"),
+            "/go?room=5678&view=watch"
+        );
+        assert_eq!(sanitize_next("/wzq?room=abc&view=watch"), "/wzq");
+        assert_eq!(sanitize_next("https://evil.example/wzq"), "/");
+        assert_eq!(sanitize_next("//evil.example/wzq"), "/");
+        assert_eq!(sanitize_next("/unknown?room=1234"), "/?room=1234");
+    }
+
+    #[test]
+    fn builds_encoded_sso_bridge_urls() {
+        let auth = Sub2Api::new().unwrap();
+        assert_eq!(
+            auth.sso_bridge("/wzq?room=1234&view=watch").as_str(),
+            "https://zhisuanapi.cn/wzq-sso?next=%2Fwzq%3Froom%3D1234%26view%3Dwatch"
+        );
     }
 }

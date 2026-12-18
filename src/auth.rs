@@ -9,6 +9,7 @@ use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
 const GAME_MENU: &str = "/custom/4037b0897bf6a4e8";
+const SSO_BRIDGE: &str = "/wzq-sso";
 
 use crate::game::Profile;
 
@@ -51,8 +52,10 @@ impl Sub2Api {
         Url::parse(referer).is_ok_and(|url| url.origin() == self.origin.origin())
     }
 
-    pub fn game_menu(&self) -> Url {
-        self.origin.join(GAME_MENU).expect("valid game menu URL")
+    pub fn sso_bridge(&self, next: &str) -> Url {
+        let mut url = self.origin.join(SSO_BRIDGE).expect("valid SSO bridge URL");
+        url.query_pairs_mut().append_pair("next", next);
+        url
     }
 
     pub fn is_game_menu(&self, source: &str) -> bool {
