@@ -67,10 +67,11 @@ try {
         $previousRevision = $Matches[1]
     }
     $mount = $game.Mounts | Where-Object { $_.Destination -ceq '/var/lib/wzq/history' }
+    $relayImageId = (Invoke-Docker image inspect --format '{{.Id}}' alpine/socat:latest).Trim()
     if ($previousRevision -cnotmatch '^[0-9a-f]{40}\z' -or
         $game.HostConfig.NetworkMode -cne 'zhisuan-local' -or
         $mount.Name -cne 'zhisuan_wzq_history' -or
-        $relay.Config.Image -cne 'alpine/socat:latest' -or
+        ($relay.Config.Image -cne 'alpine/socat:latest' -and $relay.Image -cne $relayImageId) -or
         $relay.HostConfig.NetworkMode -cne ('container:' + $game.Id)) {
         throw 'The existing containers do not match the Windows game deployment.'
     }
@@ -119,7 +120,7 @@ try {
         $created = @($newGame)
         Invoke-Docker start $newGame | Out-Null
         $newRelay = Invoke-Docker create --pull never --name postgrest-loopback --restart unless-stopped `
-            --network "container:$newGame" --log-driver local $relay.Image `
+            --network "container:$newGame" --log-driver local 'alpine/socat:latest' `
             'TCP-LISTEN:3042,bind=127.0.0.1,reuseaddr,fork' 'TCP:wzq-postgrest:3000'
         $created = @($newRelay, $newGame)
         Invoke-Docker start $newRelay | Out-Null
